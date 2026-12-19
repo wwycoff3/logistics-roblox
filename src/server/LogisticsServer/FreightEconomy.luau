@@ -58,6 +58,7 @@ function Economy.new(company, player, now, notify, data, defaultTripCost, delive
 		demand = registerLocations(Config.demand, display, "Demand", now, data.demand, company.grownTowns),
 		contract = Contract.new(Config.firstContract, display, data.contractUnits, data.contractComplete),
 	}, Economy)
+	self.accounts.folders.Session:SetAttribute("StartedAt",now)
 	if data.service then self:establishService(data.service.revenue, data.service.expenses) end
 	self:publish()
 	display.Parent = player
@@ -129,8 +130,8 @@ function Economy:expandDemand(id)
 	end
 end
 
-function Economy:payRepair(cost, service)
-	self.accounts:post("Repairs", cost)
+function Economy:payRepair(cost, service, route)
+	self.accounts:post("Repairs", cost, route)
 	self.expenses += cost
 	if service then service:SetAttribute("Expenses", service:GetAttribute("Expenses") + cost) end
 	self:publish()
@@ -154,7 +155,7 @@ function Economy:market(route)
 	return origin and origin[route.cargo], destination and destination[route.cargo]
 end
 
-function Economy:book(route, spec, now)
+function Economy:offer(route, spec, now)
 	local supply, demand = self:market(route)
 	local cost = spec.tripCost
 	local minimum = math.floor(cost / demand.spec.payment) + 1
@@ -175,6 +176,14 @@ function Economy:book(route, spec, now)
 			nextAt < math.huge and nextAt or nil
 	end
 
+	return quantity
+end
+
+function Economy:book(route, spec, now)
+	local quantity, reason, nextAt = self:offer(route, spec, now)
+	if not quantity then return nil, reason, nextAt end
+	local supply, demand = self:market(route)
+	local cost = spec.tripCost
 	supply.amount -= quantity
 	demand.reserved += quantity
 	self.reserved += cost
@@ -200,7 +209,7 @@ function Economy:deliver(trip)
 	self.freightRevenue += trip.payment
 	local repaid = math.min(self.advance, trip.payment)
 	self.advance -= repaid
-	self.accounts:post("Freight", trip.payment)
+	self.accounts:post("Freight", trip.payment, trip.route)
 	self.accounts:post("Repaid", repaid)
 	if trip.service then
 		trip.service:SetAttribute("Revenue", trip.service:GetAttribute("Revenue") + trip.payment)
@@ -217,9 +226,9 @@ function Economy:deliver(trip)
 	self.notify(trip.quantity, trip.route.cargo, trip.payment, reward, repaid)
 end
 
-function Economy:restoreReturn(saved)
+function Economy:restoreReturn(saved, route)
 	self.reserved += saved.cost
-	return {state = "Delivered", cost = saved.cost, service = saved.service and self.service or nil}
+	return {state = "Delivered", cost = saved.cost, service = saved.service and self.service or nil, route = route}
 end
 
 function Economy:snapshot(carts)
@@ -255,7 +264,7 @@ function Economy:complete(trip)
 	if trip.state ~= "Delivered" then return end
 	trip.state = "Completed"
 	self.reserved -= trip.cost
-	self.accounts:post("Operations", trip.cost)
+	self.accounts:post("Operations", trip.cost, trip.route)
 	self.expenses += trip.cost
 	if trip.service then
 		trip.service:SetAttribute("Expenses", trip.service:GetAttribute("Expenses") + trip.cost)

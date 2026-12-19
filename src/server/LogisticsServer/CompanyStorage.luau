@@ -49,7 +49,7 @@ function Storage:_request(userId, transform)
 	return nil, "unavailable"
 end
 
-function Storage:load(userId, create, validate)
+function Storage:load(userId, create, validate, migrate)
 	local token = HttpService:GenerateGUID(false)
 	local rejection
 	local result, err = self:_request(userId, function(record)
@@ -67,6 +67,8 @@ function Storage:load(userId, create, validate)
 			rejection = "busy"
 			return nil
 		end
+		-- Initialize optional fields atomically with the lease, including on legacy records.
+		if migrate then migrate(record.data) end
 		return {token = token, expires = now + self.settings.leaseSeconds, data = record.data}
 	end)
 	if not result then return nil, nil, err or rejection or "unavailable" end

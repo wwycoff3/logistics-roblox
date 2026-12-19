@@ -15,20 +15,33 @@ local function validName(value)
 		and not value:find("%c"))
 end
 
+function Data.migrate(data, region)
+	if data.companion then return end
+	local towns = region.adoptionTowns
+	data.companion = {id = "dog_01", kind = "dog", adopted = false,
+		town = towns[Random.new():NextInteger(1, #towns)]}
+end
+
 function Data.new(ownerId, region)
-	return {
+	local data = {
 		version = VERSION, ownerId = ownerId, credits = region.start.credits, horse = false,
 		vehicles = {{kind = "ox", node = region.start.depot, paused = false}}, roads = {},
 		deliveredByTown = {}, grownTowns = {},
 		economy = {accounts = Accounts.empty(), revenue = 0, bonuses = 0, expenses = 0, advance = 0, contractUnits = 0, contractComplete = false,
 			supply = {}, demand = {}},
 	}
+	Data.migrate(data,region)
+	return data
 end
 
 function Data.valid(data, ownerId, region, tuning, config)
 	if type(data) ~= "table" or data.version ~= VERSION or data.ownerId ~= ownerId
 		or not number(data.credits) or type(data.horse) ~= "boolean" or not validName(data.name) then return false end
 
+	local pet = data.companion
+	if pet ~= nil and (type(pet) ~= "table" or pet.id ~= "dog_01" or pet.kind ~= "dog"
+		or type(pet.adopted) ~= "boolean" or not table.find(region.adoptionTowns,pet.town)
+		or not validName(pet.name) or (not pet.adopted and pet.name ~= nil)) then return false end
 	local e = data.economy
 	if type(e) ~= "table" or not number(e.revenue) or not number(e.bonuses) or not number(e.expenses)
 		or not number(e.advance) or not integer(e.contractUnits) or type(e.contractComplete) ~= "boolean"
@@ -106,7 +119,8 @@ end
 function Data.capture(company, projects, world, region, now, fleet)
 	local data = {
 		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
-		name = company.name,
+		name = company.savedName or company.name,
+		companion = company.companion and table.clone(company.companion),
 		vehicles = fleet:snapshot(company), roads = {}, economy = company.economy:snapshot(company.fleet),
 		deliveredByTown = table.clone(company.deliveredByTown), grownTowns = table.clone(company.grownTowns),
 	}

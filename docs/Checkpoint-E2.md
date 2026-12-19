@@ -4,6 +4,8 @@ Company management, world interaction and infrastructure progression · 19 Decem
 
 [Prototype MVP](LOGISTICS_Prototype_MVP_v0.1.md) · [Checkpoint E.1](Checkpoint-E1.md)
 
+This is the accepted E.2 record. [Checkpoint E.3](Checkpoint-E3.md) updates vehicle speeds, traffic, weather, signs, companions and the test setup.
+
 Implemented in the repository and the LOGISTICS private Studio edit session. The place was not published. The Studio checks below used scripted inputs and fixtures. Product-owner acceptance, human pacing and physical-device usability remain open.
 
 ## Status

@@ -20,7 +20,26 @@ local function model(parent, name)
 	return m
 end
 
-local function house(parent, pos, color, roof)
+local function signText(part, text, face)
+	local board = Instance.new("SurfaceGui")
+	board.Name, board.Face = "Sign", face or Enum.NormalId.Back
+	board.SizingMode, board.PixelsPerStud = Enum.SurfaceGuiSizingMode.PixelsPerStud, 42
+	board.LightInfluence, board.MaxDistance, board.Parent = 0.15, 145, part
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.fromScale(0.93,0.80)
+	title.Position = UDim2.fromScale(0.035,0.1)
+	title.BackgroundColor3, title.TextColor3 = Color3.fromHex("163344"),Color3.fromHex(cream)
+	title.BorderSizePixel, title.TextScaled = 0,true
+	title.Font, title.Text, title.Parent = Enum.Font.GothamBold,text,board
+end
+
+local function plaque(parent, position, text)
+	local part = block(parent,"Nameplate",position,V(16,2.6,0.3),"E5A94D")
+	part.CanCollide = false
+	signText(part,text)
+end
+
+local function house(parent, pos, color, roof, name)
 	block(parent,"Walls",pos+V(0,6,0),V(18,12,14),color)
 	for _,s in {-1,1} do
 		block(parent,"Roof",pos+V(s*5,14,0),V(12,1.5,17),roof,CFrame.Angles(0,0,-s*0.42))
@@ -28,6 +47,7 @@ local function house(parent, pos, color, roof)
 	end
 	block(parent,"Loft",pos+V(0,13,0),V(9,3,14),color)
 	block(parent,"Door",pos+V(0,4,7),V(4,8,0.6),dark)
+	if name then plaque(parent,pos+V(0,10.45,7.16),name) end
 	block(parent,"Chimney",pos+V(6,15,-3),V(3,7,3),wood)
 end
 
@@ -96,9 +116,10 @@ local function headquarters(parent, center)
 	block(hq,"Lintel",center+V(0,9,11),V(8,2,1),wood)
 	block(hq,"Roof",center+V(0,10.5,0),V(27,1.4,25),"217D7B")
 	local sign = block(hq,"CompanySign",center+V(0,8.6,11.62),V(14,2.3,0.24),dark)
-	label(sign,"Sign",Vector2.new(194,32),V(0,0,0.7),65).Text = "Regional Freight"
+	sign.Color = Color3.fromHex("E5A94D")
+	signText(sign,"Regional Freight")
 	local desk = block(hq,"DispatchMap",center+V(0,1.8,-4),V(9,3,5),wood)
-	label(desk,"MapLabel",Vector2.new(154,28),V(0,2,0),30).Text = "Dispatch map"
+	signText(desk,"Dispatch map")
 	block(hq,"MapSheet",center+V(0,3.36,-4),V(7.5,0.1,4.1),"EBD196")
 	for _, x in {-2.4,0,2.4} do
 		block(hq,"MapMarker",center+V(x,3.5,-4+x/3),V(0.8,0.2,0.8),"217D7B")
@@ -139,8 +160,8 @@ function Landscape.growTown(town, pos, id)
 	if town:FindFirstChild("FreightMarket") then return end
 	local market = model(town, "FreightMarket")
 	local side = id == "kingston" and 1 or -1
-	house(market, pos + V(side * 47, 0, -8), "E9BC79", "24786A")
-	local stall = pos + V(side * 45, 0, 9)
+	house(market, pos + V(side * 51, 0, -57), "E9BC79", "24786A", "Freight Market")
+	local stall = pos + V(side * 51, 0, -44)
 	block(market, "MarketCounter", stall + V(0, 2, 0), V(10, 2.4, 4), wood)
 	for _, x in {-4.5, 4.5} do
 		block(market, "CanopyPost", stall + V(x, 3, 0), V(0.6, 6, 0.6), dark)
@@ -206,16 +227,16 @@ function Landscape.generate(region)
 				end
 			elseif i == link.bridgeSegment then
 				local parent = route -- Keep the crossing when survey markings are removed.
-				block(parent,"Bridge",cf.Position-V(0,0.8,0),V(16,2,length),wood,cf.Rotation)
+				block(parent,"Bridge",cf.Position-V(0,0.8,0),V(26,2,length),wood,cf.Rotation)
 				for _,side in {-1,1} do
-					block(parent,"Rail",cf*V(side*7.5,3,0),V(1,1,length),dark,cf.Rotation)
+					block(parent,"Rail",cf*V(side*12.5,3,0),V(1,1,length),dark,cf.Rotation)
 					for z=-15,15,10 do
-						block(parent,"Pier",cf*V(side*7.5,-1,z),V(1.5,10,1.5),dark)
+						block(parent,"Pier",cf*V(side*12.5,-1,z),V(1.5,10,1.5),dark)
 					end
 				end
 			else
 				for _, side in {-1, 1} do
-					local rut = block(parent,"Trail",cf*V(side*2.25,0.03,0),V(2.4,0.045,length+1),"AA8053",cf.Rotation)
+					local rut = block(parent,"Trail",cf*V(side*6.5,0.03,0),V(4.2,0.045,length+1),"AA8053",cf.Rotation)
 					rut.Material = Enum.Material.Ground
 					rut.CanCollide = false
 				end
@@ -240,14 +261,16 @@ function Landscape.generate(region)
 			headquarters(site,p+V(21,0,-13))
 			cart(site,p+V(6,0,5))
 		elseif id=="farm" then
-			house(site,p+V(-19,0,-13),"D95842",dark)
+			house(site,p+V(-27,0,-13),"D95842",dark,node.name)
 			for i=1,9 do
 				block(site,"Grain",p+V(-38+i*4,1,25),V(3,2,30),"FFCC42")
 			end
 		elseif id=="mill" then
-			house(site,p+V(-16,0,16),wood,"345761")
+			house(site,p+V(-18,0,16),wood,"345761",node.name)
+			local back = block(site,"Nameplate",p+V(-18,10.45,8.84),V(16,2.6,0.3),"E5A94D")
+			signText(back,node.name,Enum.NormalId.Front)
 			for i=1,5 do
-				block(site,"Log",p+V(12,1.5,i*4),V(19,3,3),"B67341",nil,Enum.PartType.Cylinder)
+				block(site,"Log",p+V(-25,1.5,-i*4),V(19,3,3),"B67341",nil,Enum.PartType.Cylinder)
 			end
 		elseif id=="mine" then
 			for i=-2,2 do
@@ -255,23 +278,34 @@ function Landscape.generate(region)
 			end
 			block(site,"Tunnel",p+V(0,5,13),V(12,10,2),"292736")
 			for _,s in {-1,1} do block(site,"Post",p+V(s*6,5,11),V(2,11,2),wood) end
-			block(site,"Lintel",p+V(0,11,11),V(16,2,3),wood)
+			local beam = block(site,"Lintel",p+V(0,11,11),V(16,2.6,3),"E5A94D")
+			signText(beam,node.name,Enum.NormalId.Front)
 		else
 			for i=-1,1 do
-				house(site,p+V(i*24,0,-42),cream,id=="kingston" and "386799" or "C44F36")
+				house(site,p+V(i*24,0,-42),cream,id=="kingston" and "386799" or "C44F36",i==0 and node.name or nil)
 			end
 			house(site,p+V(id=="kingston" and -25 or 39,0,14),"FFBB69",dark)
 			local arrival = p + V(0,0,16)
 			local post = block(site,"TravelPost",arrival+V(4,2,0),V(1,4,1),wood)
-			label(post,"ReturnLabel",Vector2.new(146,28),V(0,2.7,0),48).Text = "Return to headquarters"
+			local panel = block(site,"Wayfinder",arrival+V(4,4.6,0),V(8,1.8,0.4),"E5A94D")
+			panel.CanCollide = false
+			signText(panel,"Return to HQ")
+			signText(panel,"Return to HQ",Enum.NormalId.Front)
 		end
 	end
 
 	local rng = Random.new(416)
 	local function clear(p,r)
 		if math.abs(p.X-105)<20+r then return false end
-		for _,node in region.nodes do
+		for id,node in region.nodes do
 			if (node.pos-p).Magnitude<48+r then return false end
+			-- Leave the working yards and access lanes free of hills and trees.
+			local lot = region.parking[id]
+			local d = p - node.pos
+			local x,z = d.X*math.sign(lot.stride), d.Z*math.sign(lot.depth)
+			local width = lot.access or 100
+			local depth = (lot.aisle or 0) + (lot.columns and 4 or 1)*math.abs(lot.depth)
+			if x > -r and x < width+7+r and z > -r and z < depth+12+r then return false end
 		end
 		for _,edge in paths do
 			local delta = edge[2]-edge[1]
@@ -320,7 +354,7 @@ function Landscape.beginRoad(parent, points, bridgeSegment)
 			local position = (a + b) / 2
 			local rotation = CFrame.lookAt(position, b).Rotation
 			local part = block(parent, "Surveyed ground", position + V(0, 0.025, 0),
-				V(13, 0.06, (b - a).Magnitude + 0.7), "AC825B", rotation)
+				V(24, 0.06, (b - a).Magnitude + 0.7), "AC825B", rotation)
 			part.CanCollide = false
 			part.Transparency = 0.55
 			table.insert(sections, part)

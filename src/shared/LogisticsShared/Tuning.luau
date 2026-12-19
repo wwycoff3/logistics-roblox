@@ -1,3 +1,4 @@
+local transportSpeed = 0.90
 return table.freeze({
 	roadQuality = table.freeze({
 		unimproved = table.freeze({speed = 0.20, capacity = 2, available = true}),
@@ -26,8 +27,16 @@ return table.freeze({
 	daySeconds = 480,
 	defaultCompanyName = "Regional Freight",
 	maxNameLength = 24,
-	laneOffset = 2.7,
-	laneStagger = 9,
+	nameCooldown = 60,
+	companions = {
+		dog = {defaultName = "Dog", adoptRange = 12, followDistance = 4.5, walk = 17,
+			run = 30, recoverDistance = 42, stuckSeconds = 2, sitSeconds = 3},
+	},
+	traffic = table.freeze({
+		laneOffset = 6.5, followingGap = 5, yardRadius = 36, mergeDistance = 18,
+		approachSpeed = 12, brakingDistance = 10, releaseDelay = 0.3,
+		bendGap = 8, bendWidening = 0.65,
+	}),
 	roadAlignments = table.freeze({
 		direct = table.freeze({name = "Direct", cost = 100}),
 		western = table.freeze({name = "Western", cost = 65}),
@@ -37,8 +46,8 @@ return table.freeze({
 	assistRange = 12,
 	maxAssistFraction = 0.5,
 	vehicles = table.freeze({
-		ox = table.freeze({name = "Ox cart", price = 150, speed = 38, capacity = 2, tripCost = 4}),
-		horse = table.freeze({name = "Horse wagon", price = 300, speed = 61, capacity = 4, tripCost = 8}),
+		ox = table.freeze({name = "Ox cart", price = 150, speed = 38 * transportSpeed, length = 18, center = 4.75, capacity = 2, tripCost = 4}),
+		horse = table.freeze({name = "Horse wagon", price = 300, speed = 61 * transportSpeed, length = 22, center = 3.2, capacity = 4, tripCost = 8}),
 	}),
 	horseTechnology = table.freeze({price = 400, services = 1, deliveries = 16, showcaseTown = "rivercross"}),
 	townGrowthUnits = 20,

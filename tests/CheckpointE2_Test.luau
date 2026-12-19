@@ -4,12 +4,8 @@ local modules = game.ServerScriptService.LogisticsServer
 shared:WaitForChild("Catalog",10)
 local region, tuning = require(shared.Region),require(shared.Tuning)
 local Roads = require(shared.RoadNetwork)
-local Fleet = require(modules.Fleet)
 local Data = require(modules.CompanyData)
-local Economy = require(modules.FreightEconomy)
 local Config = require(modules.FreightConfig)
-local Progression = require(modules.Progression)
-local landscape = require(modules.Landscape)
 
 local function fresh()
 	return Data.new(101,region)
@@ -19,30 +15,7 @@ local function valid(data)
 	return Data.valid(data,101,region,tuning,Config)
 end
 
-local function fixture(data)
-	local world, player = Instance.new("Folder"),Instance.new("Folder")
-	for id in region.nodes do Instance.new("Model",world).Name = id end
-	for id in region.links do
-		local road = Instance.new("Model",world)
-		road.Name = id
-		road:SetAttribute("Quality",data.roads[id] and "graded" or "unimproved")
-		road:SetAttribute("State",data.roads[id] and "Open" or "Available")
-	end
-	local ox = shared.Catalog.ox:Clone()
-	ox.Name, ox.Parent = "cart_01",world.depot
-	local fleet = Fleet.new(region,tuning,world,landscape)
-	fleet.random = Random.new(416)
-	local function noop() end
-	local company = {id="test",ownerId=101,player=player,credits=data.credits,horse=data.horse,depot=region.start.depot,
-		landscape=landscape,fleet={},cartsById={},grownTowns=data.grownTowns,deliveredByTown=data.deliveredByTown,notify=noop}
-	company.economy = Economy.new(company,player,0,noop,data.economy,tuning.vehicles.ox.tripCost,function(id,q)
-		company.progression:record(id,q)
-	end)
-	company.progression = Progression.new(region,tuning,world,landscape,company,player,noop)
-	fleet:initialize(company,player,data.vehicles)
-	fleet:restore(company,data.vehicles,0)
-	return company,fleet,world
-end
+local fixture = require(script.Parent.Parent.FleetFixture)
 
 local function simulate(grade)
 	local c,f,w = fixture(fresh())
@@ -99,9 +72,9 @@ return function(t)
 			local points,segments = Roads.path(region,w,link.from,{id})
 			local distance = 0
 			for i=2,#points do distance += (points[i]-points[i-1]).Magnitude end
-			expect.near(Roads.seconds(tuning,38,points,segments),distance/7.6,0.001)
+			expect.near(Roads.seconds(tuning,tuning.vehicles.ox.speed,points,segments),distance/6.84,0.001)
 			w[id]:SetAttribute("Quality","graded")
-			expect.near(Roads.seconds(tuning,38,points,segments),distance/38,0.001)
+			expect.near(Roads.seconds(tuning,tuning.vehicles.ox.speed,points,segments),distance/34.2,0.001)
 		end
 	end)
 	-- Pooled limit across two services and queued redirects.

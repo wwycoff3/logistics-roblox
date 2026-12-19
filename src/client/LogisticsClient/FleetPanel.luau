@@ -185,6 +185,8 @@ function Panels.Routes(menu,ctx)
 			service:GetAttribute("Revenue"),service:GetAttribute("Expenses")))
 	end
 	local _, profits = Panels.project(ctx)
+	local session = ctx.freight.Session
+	local elapsed = workspace:GetServerTimeNow() - (session:GetAttribute("StartedAt") or workspace:GetServerTimeNow())
 	local durationByRoute = {}
 	local active = 0
 	for _,route in ctx.region.freight do
@@ -202,10 +204,14 @@ function Panels.Routes(menu,ctx)
 			if not cart:GetAttribute("PauseRequested") then capacity += spec.capacity end
 		end
 		if #names == 0 then continue end
+		local actual = session:GetAttribute("Profit_" .. route.id) or 0
+		local realized = ("Session profit %d cr"):format(actual)
+		if elapsed >= 60 then realized ..= (" • %.1f/min since join"):format(actual * 60 / elapsed) end
 		active += 1
 		local intro = route.from == contract.Origin and route.to == contract.Destination and route.cargo == contract.Commodity and not service
 		menu:row("Service_"..route.id,(intro and "Contract run • " or "") .. title(ctx,route) .. "\n" .. table.concat(names,"\n")
-			.. ("\n%d units/cycle • ~%.1f profit/min\n"):format(capacity,profits[route.id] or 0) .. corridors(ctx,route),function() choose(route.id) end)
+			.. ("\n%d units/cycle • ~%.1f profit/min before queues\n%s\n"):format(capacity,profits[route.id] or 0,realized)
+			.. corridors(ctx,route),function() choose(route.id) end)
 	end
 	if active == 0 then menu:row("Empty","Assign a vehicle to start hauling. Grain repeats automatically after the contract.") end
 	menu:heading("Opportunities","MARKET OPPORTUNITIES   •   Select a route")

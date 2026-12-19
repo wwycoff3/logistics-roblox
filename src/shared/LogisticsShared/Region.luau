@@ -4,6 +4,17 @@ end
 
 return {
 	start = {credits = 500, era = "Ox Cart", depot = "depot"},
+	adoptionTowns = {"rivercross","kingston"},
+	adoptionOffsets = {rivercross = Vector3.new(-8,0.2,16), kingston = Vector3.new(-8,0.2,16)},
+	-- Keep each row off the incoming lanes, including the Western alignment.
+	parking = {
+		depot = {x=20,stride=12,depth=25,aisle=9,columns=5,access=83},
+		farm = {x=20,stride=12,depth=25,aisle=22},
+		mill = {x=25,stride=12,depth=25},
+		mine = {x=-20,stride=-12,depth=-25},
+		rivercross = {x=-45,stride=-12,depth=-25},
+		kingston = {x=38,stride=12,depth=25,columns=2,access=61},
+	},
 	nodes = {
 		depot = {name = "Company Depot", role = "Fleet headquarters", pos = point(0, 0)},
 		farm = {name = "Westfield Farm", role = "Supplies grain", pos = point(-265, 95)},

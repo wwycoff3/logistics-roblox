@@ -8,16 +8,19 @@ local region = require(shared:WaitForChild("Region"))
 local tuning = require(shared:WaitForChild("Tuning"))
 local Clock = require(shared:WaitForChild("WorldClock"))
 local landscape = require(script.Parent:WaitForChild("Landscape"))
+local Weather = require(script.Parent:WaitForChild("Weather"))
 local Fleet = require(script.Parent:WaitForChild("Fleet"))
 local Economy = require(script.Parent:WaitForChild("FreightEconomy"))
 local FreightConfig = require(script.Parent:WaitForChild("FreightConfig"))
 local Data = require(script.Parent:WaitForChild("CompanyData"))
 local Storage = require(script.Parent:WaitForChild("CompanyStorage"))
 local Progression = require(script.Parent:WaitForChild("Progression"))
+local Companions = require(script.Parent:WaitForChild("Companions"))
 local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
 
 landscape.generate(region)
 local world = workspace.LogisticsRegion
+local weather = Weather.new(world, workspace:GetServerTimeNow())
 local fleet = Fleet.new(region, tuning, world, landscape)
 -- Static shop previews use the same geometry as the vehicles in the world.
 local catalog = Instance.new("Folder")
@@ -64,7 +67,7 @@ local function beginProject(company, id, alignment, now, remaining, savedSeconds
 	local paved = math.floor(math.clamp(1 - remaining / tuning.roadQuality.graded.seconds, 0, 1) * #sections)
 	for i = 1, paved do landscape.finishSection(sections[i]) end
 	local direction = (points[3] - points[2]).Unit
-	local site, post = landscape.workPost(road, points[2] + direction:Cross(Vector3.yAxis) * 8)
+	local site, post = landscape.workPost(road, points[2] + direction:Cross(Vector3.yAxis) * 15)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "Help build"
 	prompt.ObjectText = "Road works"
@@ -143,6 +146,7 @@ local function resetWorld()
 	if shuttingDown then return end
 	landscape.generate(region)
 	world = workspace.LogisticsRegion
+	weather = Weather.new(world, workspace:GetServerTimeNow())
 	fleet = Fleet.new(region, tuning, world, landscape)
 	operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
 		milestone:FireClient(player, ...)
@@ -168,11 +172,26 @@ local function initialize(player)
 		return Data.new(userId, region)
 	end, function(record)
 		return Data.valid(record, userId, region, tuning, FreightConfig)
+	end, function(record)
+		Data.migrate(record, region)
 	end)
 	if not data then
 		player:SetAttribute("CompanyStatus", loadMessages[reason] or loadMessages.unavailable)
 		active = nil
 		return
+	end
+	-- Only show saved text after re-filtering it for the current session.
+	-- Keep the original saved value on a filter outage so progress is not erased.
+	local function check(name)
+		if name then return PlayerOperations.filterName(player,name,tuning.maxNameLength) end
+	end
+	local displayName, petName = check(data.name), check(data.companion.name)
+	local vehicles = {}
+	for index, record in data.vehicles do
+		local vehicle = table.clone(record)
+		vehicle.name = check(record.name)
+		if not vehicle.name then vehicle.savedName = record.name end
+		vehicles[index] = vehicle
 	end
 	if slot.closing or shuttingDown or player.Parent ~= Players then
 		storage:save(session, data, true)
@@ -181,6 +200,7 @@ local function initialize(player)
 	end
 	local company = {
 		id = "company_" .. userId, ownerId = userId, player = player, credits = data.credits,
+		companion = data.companion,
 		depot = region.start.depot, fleet = {}, cartsById = {}, nextRequest = 0, lastRequestId = 0,
 		revenueNotified = data.economy.revenue >= tuning.notifications.revenueMilestone,
 		horse = data.horse, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
@@ -200,9 +220,11 @@ local function initialize(player)
 			end
 		end)
 		company.progression = Progression.new(region, tuning, world, landscape, company, player, company.notify)
-		fleet:initialize(company, player, data.vehicles)
+		fleet:initialize(company, player, vehicles)
 		fleet:restore(company, data.vehicles, now)
-		operations:setCompanyName(company, data.name or tuning.defaultCompanyName)
+		operations:setCompanyName(company, displayName or tuning.defaultCompanyName)
+		if not displayName then company.savedName = data.name end
+		Companions.publish(company, tuning, petName)
 		operations:setRunning(company, false)
 	end)
 	if not ok then
@@ -284,22 +306,30 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		local cart = company.cartsById[target]
 		message = cart and operations:nearVehicle(company, cart) and fleet:repair(cart, now)
 			or "Move closer to your vehicle to repair it."
+	elseif action == "Adopt" and type(target) == "string" and value == nil then
+		message = Companions.adopt(company,player,target,region,tuning)
 	elseif action == "Rename" and type(target) == "string" and type(value) == "string" then
 		local cart = company.cartsById[target]
-		if target ~= "company" and not cart then return end
+		local pet = Companions.owns(company,player,target)
+		if target ~= "company" and not cart and not pet then return end
 		if now < (company.nextName or 0) then
-			request:FireClient(player, "Please wait a few seconds before renaming again.")
+			request:FireClient(player, ("Try renaming again in %ds."):format(math.ceil(company.nextName-now)))
 			return
 		end
-		company.nextName = now + 3
+		company.nextName = now + tuning.nameCooldown
 		local name = PlayerOperations.filterName(player, value, tuning.maxNameLength)
 		if currentCompany(player) ~= company then return end
 		if not name then
 			message = "That name could not be accepted. Try another."
+		elseif pet then
+			company.companion.name = name
+			Companions.publish(company,tuning,name)
+			message = "Companion renamed."
 		elseif cart then
 			fleet:nameCart(cart, name)
 			message = "Vehicle renamed."
 		else
+			company.savedName = nil
 			operations:setCompanyName(company, name)
 			message = "Company renamed."
 		end
@@ -423,6 +453,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local step = elapsed
 	elapsed = 0
 	local now = workspace:GetServerTimeNow()
+	if world.Parent then weather:step(now) end
 	local epoch = world.Parent and world:GetAttribute("ClockEpoch")
 	if epoch and now >= nextLighting then
 		nextLighting = now + 0.2

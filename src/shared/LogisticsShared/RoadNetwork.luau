@@ -8,7 +8,7 @@ function Roads.path(region, world, from, ids)
 		local link = region.links[id]
 		local alignment = world[id]:GetAttribute("Alignment") or "direct"
 		local via = alignment == "western" and link.alternate or link.via
-		local segment = {road = world[id], alignment = alignment}
+		local segment = {road = world[id], alignment = alignment, from = node}
 		if link.from == node then
 			for _, point in via do
 				table.insert(points, point + Vector3.yAxis * 0.2)
@@ -22,6 +22,7 @@ function Roads.path(region, world, from, ids)
 			end
 			node = link.from
 		end
+		segment.to = node
 		table.insert(points, region.nodes[node].pos + Vector3.yAxis * 0.2)
 		table.insert(segments, segment)
 	end

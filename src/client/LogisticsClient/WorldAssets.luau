@@ -1,13 +1,17 @@
 local Assets = {}
 
--- Interactive billboards must live in PlayerGui. The server's filtered label remains
+-- Interactive surface and billboard controls must live in PlayerGui. The server's filtered label remains
 -- the fallback for observers and the source of truth for name and status changes.
 function Assets.bind(ctx, model, label, id, page)
 	local board = label:Clone()
 	label.Enabled = false
 	board.Name = "Edit_" .. id
 	board.Adornee = label.Parent
-	board.Size = UDim2.fromOffset(186,id == "company" and 40 or 50)
+	local fixed = board:IsA("SurfaceGui")
+	if not fixed then
+		board.Size = UDim2.fromOffset(166,46)
+		ctx.vehicleLabels[board] = true
+	end
 	board.Active, board.ResetOnSpawn, board.LightInfluence = true,false,0
 	board:ClearAllChildren()
 	local button = Instance.new("TextButton")
@@ -15,7 +19,11 @@ function Assets.bind(ctx, model, label, id, page)
 	button.Font, button.TextSize = Enum.Font.GothamBold,13
 	button.TextWrapped, button.BackgroundTransparency = true,0.1
 	button.TextScaled = true
-	Instance.new("UITextSizeConstraint",button).MaxTextSize = 13
+	if fixed then
+		button.Size, button.Position = UDim2.fromScale(0.93,0.8), UDim2.fromScale(0.035,0.1)
+	else
+		Instance.new("UITextSizeConstraint",button).MaxTextSize = 13
+	end
 	button.BackgroundColor3, button.Parent = ctx.ink,board
 	Instance.new("UICorner",button)
 	local pad = Instance.new("UIPadding",button)
@@ -35,7 +43,7 @@ function Assets.bind(ctx, model, label, id, page)
 	sync()
 	button.Activated:Connect(function() ctx.open("Rename",id) end)
 	board.Parent = ctx.gui.Parent
-	label.Destroying:Connect(function() board:Destroy() end)
+	label.Destroying:Connect(function() ctx.vehicleLabels[board] = nil board:Destroy() end)
 	local inspect = Instance.new("ClickDetector")
 	inspect.MaxActivationDistance = ctx.tuning.avatar.interactionRange
 	inspect.Parent = model
@@ -44,7 +52,41 @@ function Assets.bind(ctx, model, label, id, page)
 	end)
 end
 
+local function arrange(ctx)
+	local camera = workspace.CurrentCamera
+	local labels = {}
+	for board in ctx.vehicleLabels do
+		local part = board.Adornee
+		if not part then continue end
+		local point,visible = camera:WorldToViewportPoint(part.Position + board.StudsOffsetWorldSpace)
+		if not visible or ctx.page == "Map" or point.Z > board.MaxDistance then
+			board.Enabled = false
+		else
+			table.insert(labels,{board=board,point=point})
+		end
+	end
+	table.sort(labels,function(a,b) return a.point.Z < b.point.Z end)
+	for i,item in labels do
+		local show = true
+		for j=1,i-1 do
+			local delta = labels[j].point - item.point
+			if labels[j].board.Enabled and math.abs(delta.X)<168 and math.abs(delta.Y)<48 then
+				show = false
+				break
+			end
+		end
+		item.board.Enabled = show
+	end
+end
+
 function Assets.new(ctx)
+	ctx.vehicleLabels = {}
+	task.spawn(function()
+		while ctx.world.Parent do
+			arrange(ctx)
+			task.wait(0.2)
+		end
+	end)
 	local depot = ctx.world[ctx.region.start.depot]
 	local hq = depot:WaitForChild("Headquarters")
 	local sign = hq:WaitForChild("CompanySign")

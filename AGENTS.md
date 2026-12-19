@@ -2,6 +2,12 @@
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](TESTING.md), [PROGRESS.md](PROGRESS.md), and the relevant checkpoint record before changing code. Inspect Git status and preserve unrelated work. Keep changes scoped to the requested checkpoint.
 
+## Product vision and implementation scope
+
+The [LOGISTICS Game Design Document v0.1](docs/LOGISTICS_GDD_v0.1.md) is the authoritative source for product vision and design direction. Use it to guide design decisions within the active checkpoint.
+
+Use the approved checkpoint specification to determine implementation scope, requirements, tuning and acceptance criteria. Future concepts in the GDD require explicit product-owner approval for the active checkpoint before implementation. If the specification is ambiguous or conflicts with the GDD, raise the issue before implementing the affected work.
+
 ## Models and delegation
 
 | Work | Agent | Model and effort |

@@ -435,6 +435,8 @@ mapHistory.Activated:Connect(function() ctx.open("MapLog") end)
 closeMap.Activated:Connect(function() ctx.open(nil) end)
 ctx.open(nil)
 require(script.Parent:WaitForChild("WorldAssets")).new(ctx)
+require(script.Parent:WaitForChild("WeatherView")).start(ctx)
+require(script.Parent:WaitForChild("CompanionView")).start(ctx)
 local hud = ctx.hud
 local firstDeliveryShown = (player:GetAttribute("DeliveredUnits") or 0) > 0
 request.OnClientEvent:Connect(function(message)
@@ -603,7 +605,7 @@ run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function
 	for id,m in markers do
 		local point,visible = camera:WorldToScreenPoint(m.pos)
 		local item = m.item
-		item.Visible = visible and (strategic or (not ctx.page and not m.route and id ~= region.start.depot and point.Z<135))
+		item.Visible = visible and strategic
 		item.Active = strategic
 		item.AutoButtonColor = strategic
 		item.Position = UDim2.fromOffset(point.X,point.Y)

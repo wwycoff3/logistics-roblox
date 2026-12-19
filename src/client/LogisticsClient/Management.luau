@@ -109,6 +109,7 @@ function Management:show(page,id)
 	if page == "Rename" then
 		self.target = id
 		self.input.Text = id == "company" and self.ctx.player:GetAttribute("CompanyName")
+			or id == self.ctx.player:GetAttribute("PetId") and self.ctx.player:GetAttribute("PetName")
 			or self.ctx.fleet[id]:GetAttribute("Callsign")
 	elseif page == "Vehicles" then
 		self.inspect = id
@@ -144,7 +145,7 @@ function Management:Finances()
 	self:row("CashFlow",("Contract bonuses     +%d\nCapital investments     −%d\nVehicles %d   •   Roads %d   •   Research %d\nAdvances +%d   •   Repayments −%d\nNet change in treasury     %s"):format(
 		data.Bonuses,data.Capital,data.Vehicles,data.Roads,data.Research,data.Advances,data.Repaid,data.Change))
 	self:heading("Forecast",("PROJECTED   •   ~%.1f operating profit/min"):format(Panels.project(ctx)))
-	self:row("Assumptions","At steady market rates with free repairs. Bonuses and purchases affect cash flow only.")
+	self:row("Assumptions","Steady demand and free repairs, before traffic delays. Realized profit includes actual waits. Bonuses and purchases affect cash flow only.")
 	self:row("CompanyName","Rename " .. player:GetAttribute("CompanyName"),function() ctx.open("Rename","company") end)
 end
 
@@ -205,7 +206,7 @@ function Management:refresh()
 			self:row("Event"..i,event.clock .. "   " .. ctx.hud:describe(event),function() ctx.open(event.page,event.id) end)
 		end
 	elseif page == "Rename" then
-		self:heading("NameLimit",("Enter up to %d characters"):format(ctx.tuning.maxNameLength))
+		self:heading("NameLimit",("Up to %d characters • one edit per minute"):format(ctx.tuning.maxNameLength))
 		self.index += 1
 		self:row("SubmitName","Save filtered name",function()
 			ctx.send("Rename",self.target,self.input.Text)

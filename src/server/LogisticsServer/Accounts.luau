@@ -49,9 +49,16 @@ function Accounts.new(company, parent, saved)
 	return self
 end
 
-function Accounts:post(category, amount)
+function Accounts:post(category, amount, route)
 	if amount == 0 then return end
 	self.company.credits += amount * signs[category]
+	-- Attribute the same settled movement to the active route. Session-only
+	-- detail never enters the saved ledger or changes the treasury a second time.
+	if route then
+		local session = self.folders.Session
+		local key = "Profit_" .. route.id
+		session:SetAttribute(key, (session:GetAttribute(key) or 0) + amount * signs[category])
+	end
 	for name, totals in self.periods do
 		totals[category] += amount
 		publish(self.folders[name], totals)
