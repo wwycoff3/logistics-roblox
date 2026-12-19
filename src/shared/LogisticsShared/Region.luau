@@ -1,0 +1,26 @@
+local function point(x, z)
+	return Vector3.new(x, 10, z)
+end
+
+return {
+	start = {credits = 500, era = "Ox Cart", depot = "depot"},
+	nodes = {
+		depot = {name = "Company Depot", role = "Fleet headquarters", pos = point(0, 0)},
+		farm = {name = "Westfield Farm", role = "Supplies grain", pos = point(-265, 95)},
+		rivercross = {name = "Rivercross", role = "Needs grain", pos = point(-165, -115)},
+		kingston = {name = "Kingston", role = "Needs timber & iron ore", pos = point(295, -115)},
+		mill = {name = "Timber Mill", role = "Supplies timber", pos = point(-55, 165)},
+		mine = {name = "Iron Mine", role = "Supplies iron ore", pos = point(255, 135)},
+	},
+	links = {
+		west = {from = "farm", to = "depot", via = {point(-140, 65)}},
+		north = {from = "depot", to = "rivercross", via = {point(-95, -45)}},
+		south = {from = "depot", to = "mill", via = {point(-15, 85)}},
+		crossing = {from = "rivercross", to = "kingston", via = {
+			point(-45, -155), point(88, -155), point(122, -155), point(210, -155),
+		}, bridgeSegment = 3},
+		east = {from = "kingston", to = "mine", via = {point(310, 10)}},
+		grain = {from = "farm", to = "rivercross", via = {point(-242, -20)},
+			alternate = {point(-185, 5)}, planned = true},
+	},
+}
