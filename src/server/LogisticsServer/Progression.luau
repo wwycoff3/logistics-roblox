@@ -42,8 +42,9 @@ function Progression:record(id, quantity)
 	self.world[id]:SetAttribute("DeliveredUnits", count)
 	if count >= self.tuning.townGrowthUnits and not company.grownTowns[id] then
 		company.grownTowns[id] = true
+		company.economy:expandDemand(id)
 		self:grow(id)
-		self.notify(self.region.nodes[id].name .. " opened a freight market!")
+		self.notify(self.region.nodes[id].name .. (id == "kingston" and " opened a grain market!" or " expanded its grain market."), "town", id)
 	end
 	self:publish()
 end
@@ -62,7 +63,8 @@ function Progression:unlockHorse()
 	company.economy:invest(spec.price)
 	self:publish()
 	self:showWagons()
-	self.notify("Horse Wagon unlocked! " .. self.region.nodes[spec.showcaseTown].name .. " opened a wagon freight stand.")
+	self.notify("Horse Wagon unlocked! " .. self.region.nodes[spec.showcaseTown].name .. " opened a wagon freight stand.",
+		"town", spec.showcaseTown)
 	return "Horse Wagon technology acquired. Purchase wagons in Fleet."
 end
 

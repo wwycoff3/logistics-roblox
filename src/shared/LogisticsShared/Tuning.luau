@@ -1,9 +1,22 @@
 return table.freeze({
+	roadQuality = table.freeze({
+		unimproved = table.freeze({speed = 0.10}),
+		graded = table.freeze({speed = 1, available = true, seconds = 30}),
+		gravel = table.freeze({speed = 1.25, requires = "graded"}),
+		paved = table.freeze({speed = 1.50, requires = "gravel"}),
+		highway = table.freeze({speed = 2, requires = "paved"}),
+	}),
+	disruption = table.freeze({chance = 0.08, seconds = 20, paidFraction = 0.20, price = 6, range = 18}),
+	avatar = table.freeze({walkSpeed = 16, runMultiplier = 1.55, interactionRange = 20}),
+	daySeconds = 480,
+	defaultCompanyName = "Regional Freight",
+	maxNameLength = 24,
+	laneOffset = 2.7,
+	laneStagger = 9,
 	roadAlignments = table.freeze({
 		direct = table.freeze({name = "Direct", cost = 100}),
 		western = table.freeze({name = "Western", cost = 65}),
 	}),
-	roadBuildSeconds = 30,
 	assistSeconds = 5,
 	assistCooldown = 2,
 	assistRange = 12,

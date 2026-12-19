@@ -1,3 +1,4 @@
+local Roads = require(game:GetService("ReplicatedStorage").LogisticsShared.RoadNetwork)
 local FleetPanel = {}
 
 function FleetPanel.mount(gui, player, region, tuning, send, world, freight, colors)
@@ -87,14 +88,13 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 	end)
 
 	local function vehicleName(cart)
-		local spec = tuning.vehicles[cart:GetAttribute("VehicleType")] or tuning.vehicles.ox
-		return ("%s %02d"):format(spec.name, cart:GetAttribute("Number"))
+		return cart:GetAttribute("Callsign") or cart.Name
 	end
 	for i, route in region.freight do
 		local from, to = region.nodes[route.from].name, region.nodes[route.to].name
 		local label = string.format("%s  |  %s to %s%s", route.cargo, from, to,
 			route.viaDepot and " via depot" or (route.id == "grain_shortcut" and " shortcut" or ""))
-		local button = row(route.id, label, 58, true)
+		local button = row(route.id, label, 88, true)
 		button.LayoutOrder = 10000 + i
 		button.Activated:Connect(function()
 			if selected then send("Assign", selected.Name, route.id) end
@@ -107,6 +107,7 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 	end
 
 	local function refresh()
+		if not world.Parent then return end
 		local origin, destination = contract:GetAttribute("Origin"), contract:GetAttribute("Destination")
 		local commodity = contract:GetAttribute("Commodity")
 		local complete = contract:GetAttribute("Complete")
@@ -156,7 +157,10 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 			local paused = cart:GetAttribute("PauseRequested")
 			local rows = {vehicleName(cart) .. "  /  " .. status, active and active.label or "Unassigned"}
 			if pending then table.insert(rows, "Next: " .. pending.label) end
-			if paused and status ~= "Paused" then
+			local repair = cart:GetAttribute("RepairUntil")
+			if repair then
+				table.insert(rows, ("Resumes in ~%ds"):format(math.max(1, math.ceil(repair - workspace:GetServerTimeNow()))))
+			elseif paused and status ~= "Paused" then
 				table.insert(rows, "Pausing at pickup yard")
 			elseif nextAt and not paused then
 				table.insert(rows, ("Next load in ~%ds"):format(math.max(1, math.ceil(nextAt - workspace:GetServerTimeNow()))))
@@ -179,14 +183,20 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 		end
 		assignment.Text = selected and ("Assign " .. vehicleName(selected)) or "Select a vehicle to assign a route"
 		for _, route in routes do
-			local open = true
+			local unimproved = false
 			for _, id in route.data.links do
-				if world[id]:GetAttribute("State") ~= "Open" then open = false end
+				if world[id]:GetAttribute("Quality") == "unimproved" then unimproved = true end
 			end
 			local supply, demand = route.supply, route.demand
-			route.button.Text = route.label .. (open and ("\nSupply %d  ·  Demand %d  ·  %d/unit"):format(
-				supply:GetAttribute("Available"), demand:GetAttribute("Available"), demand:GetAttribute("Payment"))
-				or "\nRoad required")
+			local gate = route.data.requiresGrowth
+			local open = not gate or world[gate]:GetAttribute("Expanded")
+			local vehicle = selected and tuning.vehicles[selected:GetAttribute("VehicleType")] or tuning.vehicles.ox
+			local points, segments = Roads.path(region, world, route.data.from, route.data.links)
+			local seconds = Roads.seconds(tuning, vehicle.speed, points, segments)
+			local load, trip, revenue, net = Roads.estimate(tuning, vehicle, seconds, supply, demand)
+			route.button.Text = route.label .. (open and ("\n%s · ~%ds round trip · Load %d/%d now\nEst. %d revenue / %d cost per trip · ~%.1f net/min"):format(
+				unimproved and "Unimproved" or "Graded", math.round(trip), load, vehicle.capacity,
+				revenue, vehicle.tripCost, net) or "\nOpens when the town grows")
 			route.button.BackgroundColor3 = open and colors.teal or Color3.fromHex("44535A")
 		end
 	end

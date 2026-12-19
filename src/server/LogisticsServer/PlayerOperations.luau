@@ -1,0 +1,148 @@
+local TextService = game:GetService("TextService")
+local Ops = {}
+Ops.__index = Ops
+
+local function rootOf(player)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then return nil end
+	return character:FindFirstChild("HumanoidRootPart"), humanoid
+end
+
+local function prompt(part, action, callback)
+	local trigger = Instance.new("ProximityPrompt")
+	trigger.ActionText = action
+	trigger.MaxActivationDistance = 13
+	trigger.RequiresLineOfSight = false
+	trigger.Parent = part
+	trigger.Triggered:Connect(callback)
+end
+
+function Ops.new(world, region, tuning, getCompany, notify)
+	local hq = world[region.start.depot].Headquarters
+	local self = setmetatable({world = world, region = region, tuning = tuning, desk = hq.DispatchMap,
+		sign = hq.CompanySign.Sign:FindFirstChildOfClass("TextLabel")}, Ops)
+	prompt(self.desk, "Open dispatch map", function(player)
+		local company = getCompany(player)
+		if company and self:atHeadquarters(player) then notify(player, "", "dispatch") end
+	end)
+	for _, id in {"rivercross", "kingston"} do
+		local post = world[id].TravelPost
+		prompt(post, "Return to headquarters", function(player)
+			local company = getCompany(player)
+			local root = rootOf(player)
+			if company and root and (root.Position - post.Position).Magnitude <= 15 then self:returnHome(company) end
+		end)
+	end
+	world:SetAttribute("ClockEpoch", workspace:GetServerTimeNow())
+	return self
+end
+
+function Ops:atHeadquarters(player)
+	local root = rootOf(player)
+	if not root then return false end
+	local d = root.Position - self.desk.Position
+	return math.abs(d.X) < 11.6 and d.Z > -6.5 and d.Z < 14.4 and math.abs(d.Y) < 7
+end
+
+function Ops:setCompanyName(company, name)
+	company.name = name
+	company.player:SetAttribute("CompanyName", name)
+	self.sign.Text = name
+end
+
+function Ops.filterName(player, raw, length)
+	if #raw > length * 4 or not utf8.len(raw) or raw:find("%c") then return nil end
+	local clean = raw:match("^%s*(.-)%s*$")
+	if not clean or clean == "" or utf8.len(clean) > length then return nil end
+	local ok, filtered = pcall(function()
+		local result = TextService:FilterStringAsync(clean, player.UserId, Enum.TextFilterContext.PublicChat)
+		return result:GetNonChatStringForBroadcastAsync()
+	end)
+	if ok and filtered ~= "" and not filtered:match("^[#%s]+$") then return filtered end
+	return nil
+end
+
+function Ops:setRunning(company, requested)
+	local root, humanoid = rootOf(company.player)
+	if not root then return end
+	local spec = self.tuning.avatar
+	humanoid.WalkSpeed = spec.walkSpeed * (requested and not company.rider and spec.runMultiplier or 1)
+end
+
+function Ops:dismount(company, placeBeside)
+	local rider = company.rider
+	if not rider then return end
+	company.rider = nil
+	local player = company.player
+	player:SetAttribute("RidingVehicle", nil)
+	if rider.root.Parent then
+		if placeBeside and player.Character == rider.root.Parent and rider.cart.model.Parent then
+			player.Character:PivotTo(rider.cart.model:GetPivot() * CFrame.new(6, 3.5, 1))
+		end
+		rider.root.Anchored = false
+	end
+	self:setRunning(company, false)
+end
+
+local function teleport(player, position)
+	local root = rootOf(player)
+	if not root then return false end
+	player.Character:PivotTo(CFrame.new(position))
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	return true
+end
+
+function Ops:returnHome(company)
+	self:dismount(company, false)
+	company.excursion = nil
+	company.player:SetAttribute("ReturnAvailable", nil)
+	return teleport(company.player, self.desk.Position + Vector3.new(1, 1.8, 6))
+end
+
+function Ops:travel(company, target)
+	if not self:atHeadquarters(company.player) then return "Use the dispatch map inside headquarters." end
+	if target == "rivercross" or target == "kingston" then
+		if teleport(company.player, self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)) then
+			company.excursion = true
+			company.player:SetAttribute("ReturnAvailable", true)
+			return "Arrived at " .. self.region.nodes[target].name .. ". Use the return post to go back."
+		end
+		return "Wait for your character to respawn."
+	end
+	local cart = company.cartsById[target]
+	local root = rootOf(company.player)
+	if not root or not cart or not cart.route or cart.status == "Idle" or cart.status == "Paused" then
+		return "Choose an active vehicle."
+	end
+	self:dismount(company, false)
+	company.rider = {root = root, cart = cart}
+	company.excursion = true
+	company.player:SetAttribute("RidingVehicle", cart.id)
+	company.player:SetAttribute("ReturnAvailable", true)
+	self:setRunning(company, false)
+	root.Anchored = true
+	self:step(company)
+	return "Riding " .. cart.display:GetAttribute("Callsign") .. ". Return to headquarters at any time."
+end
+
+function Ops:step(company)
+	local rider = company.rider
+	if not rider then return end
+	local root = rootOf(company.player)
+	if root ~= rider.root or not rider.cart.model.Parent then
+		self:dismount(company, false)
+	elseif rider.cart.status == "Idle" or rider.cart.status == "Paused" then
+		self:dismount(company, true)
+	else
+		company.player.Character:PivotTo(rider.cart.model:GetPivot() * CFrame.new(0, 5.4, 1.7))
+	end
+end
+
+function Ops:nearVehicle(company, cart)
+	local root = rootOf(company.player)
+	return root and (root.Position - cart.model:GetPivot().Position).Magnitude <= self.tuning.disruption.range
+end
+
+return Ops

@@ -55,6 +55,56 @@ end
 
 local Landscape = {}
 
+local function label(part, name, size, offset, distance)
+	local board = Instance.new("BillboardGui")
+	board.Name = name
+	board.Size = UDim2.fromOffset(size.X, size.Y)
+	board.StudsOffsetWorldSpace = offset
+	board.MaxDistance = distance
+	board.Parent = part
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundColor3 = Color3.fromHex("163344")
+	text.BackgroundTransparency = 0.18
+	text.TextColor3 = Color3.new(1, 1, 1)
+	text.Font = Enum.Font.GothamBold
+	text.TextSize = 13
+	text.TextWrapped = true
+	text.Parent = board
+	Instance.new("UICorner", text)
+	return text
+end
+
+function Landscape.vehicleIndicator(vehicle)
+	local part = vehicle:FindFirstChildWhichIsA("BasePart")
+	return label(part, "VehicleStatus", Vector2.new(158, 38), V(0,7,0), 78)
+end
+
+function Landscape.updateVehicleIndicator(text, status, name)
+	text.Text = name .. "\n" .. status
+	text.TextColor3 = (status == "Disrupted" or status == "Repairing") and Color3.fromHex("FFCF6D") or Color3.new(1, 1, 1)
+end
+
+local function headquarters(parent, center)
+	local hq = model(parent, "Headquarters")
+	block(hq,"Floor",center,V(24,0.6,22),wood)
+	block(hq,"Back wall",center+V(0,5,-11),V(24,10,1),cream)
+	for _, side in {-1,1} do
+		block(hq,"Side wall",center+V(side*12,5,0),V(1,10,22),cream)
+		block(hq,"Front wall",center+V(side*8,5,11),V(8,10,1),cream)
+	end
+	block(hq,"Lintel",center+V(0,9,11),V(8,2,1),wood)
+	block(hq,"Roof",center+V(0,10.5,0),V(27,1.4,25),"217D7B")
+	local sign = block(hq,"CompanySign",center+V(0,8.6,11.62),V(14,2.3,0.24),dark)
+	label(sign,"Sign",Vector2.new(194,32),V(0,0,0.7),65).Text = "Regional Freight"
+	local desk = block(hq,"DispatchMap",center+V(0,1.8,-4),V(9,3,5),wood)
+	label(desk,"MapLabel",Vector2.new(154,28),V(0,2,0),30).Text = "Dispatch map"
+	block(hq,"MapSheet",center+V(0,3.36,-4),V(7.5,0.1,4.1),"EBD196")
+	for _, x in {-2.4,0,2.4} do
+		block(hq,"MapMarker",center+V(x,3.5,-4+x/3),V(0.8,0.2,0.8),"217D7B")
+	end
+end
+
 function Landscape.horseWagon(parent, pos)
 	local wagon = model(parent, "HorseWagon")
 	local function piece(name, x, y, z, w, h, d, color, rotation, shape)
@@ -170,6 +220,7 @@ function Landscape.generate(region)
 	for id,link in region.links do
 		local route = model(world,id)
 		route:SetAttribute("State", link.planned and "Available" or "Open")
+		route:SetAttribute("Quality", link.planned and "unimproved" or "graded")
 		local survey = link.planned and model(route,"SurveyLines") or route
 		trace(link,survey,link.via,link.planned and "FFBE25" or nil)
 		if link.alternate then trace(link,survey,link.alternate,"FFF6DF") end
@@ -180,7 +231,7 @@ function Landscape.generate(region)
 		local p = node.pos
 		block(site,"Yard",p,V(38,0.36,34),"EDC888")
 		if id=="depot" then
-			house(site,p+V(18,0,-13),cream,"217D7B")
+			headquarters(site,p+V(21,0,-13))
 			cart(site,p+V(6,0,5))
 		elseif id=="farm" then
 			house(site,p+V(-19,0,-13),"D95842",dark)
@@ -204,6 +255,9 @@ function Landscape.generate(region)
 				house(site,p+V(i*24,0,-42),cream,id=="kingston" and "386799" or "C44F36")
 			end
 			house(site,p+V(id=="kingston" and -25 or 39,0,14),"FFBB69",dark)
+			local arrival = p + V(0,0,16)
+			local post = block(site,"TravelPost",arrival+V(4,2,0),V(1,4,1),wood)
+			label(post,"ReturnLabel",Vector2.new(146,28),V(0,2.7,0),48).Text = "Return to headquarters"
 		end
 	end
 
@@ -220,14 +274,31 @@ function Landscape.generate(region)
 		end
 		return true
 	end
-	for i=1,360 do
+	local surface = {world.Meadow, world.Pasture}
+	for _=1,100 do
 		local p = V(rng:NextInteger(-345,345),10,rng:NextInteger(-255,255))
-		if i<=100 and clear(p,34) then
-			block(world,"Hill",p-V(0,5,0),V(68,rng:NextInteger(24,49),62),"77B956",nil,Enum.PartType.Ball)
-		elseif clear(p,6) then
+		if clear(p,34) then
+			table.insert(surface, block(world,"Hill",p-V(0,5,0),V(68,rng:NextInteger(24,49),62),
+				"77B956",nil,Enum.PartType.Ball))
+		end
+	end
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Include
+	ray.FilterDescendantsInstances = surface
+	local planted = {}
+	for i=1,320 do
+		local p = V(rng:NextInteger(-345,345),10,rng:NextInteger(-255,255))
+		local key = math.floor(p.X / 8) .. "," .. math.floor(p.Z / 8)
+		local hit = clear(p,6) and not planted[key] and workspace:Raycast(p+V(0,80,0),V(0,-85,0),ray)
+		if hit and hit.Normal.Y >= 0.52 then
+			planted[key] = true
 			local h = rng:NextInteger(9,17)
-			block(world,"Trunk",p+V(0,h/3,0),V(2,h*0.7,2),wood)
-			block(world,"Crown",p+V(0,h,0),V(10,h,10),i%2==0 and "308858" or "55A348",CFrame.Angles(0,i,0.18))
+			local base = hit.Position
+			local trunk = block(world,"Trunk",base+V(0,h*0.35-0.4,0),V(2,h*0.7,2),wood)
+			trunk.CanCollide = false
+			local crown = block(world,"Crown",base+V(0,h*0.74,0),V(10,h,10),
+				i%2==0 and "308858" or "55A348",CFrame.Angles(0,i,0.18))
+			crown.CanCollide = false
 		end
 	end
 end

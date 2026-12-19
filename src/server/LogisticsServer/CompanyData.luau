@@ -9,6 +9,11 @@ local function integer(value)
 	return number(value) and value % 1 == 0
 end
 
+local function validName(value)
+	return value == nil or (type(value) == "string" and #value > 0 and #value <= 192 and utf8.len(value) ~= nil
+		and not value:find("%c"))
+end
+
 function Data.new(ownerId, region)
 	return {
 		version = VERSION, ownerId = ownerId, credits = region.start.credits, horse = false,
@@ -21,7 +26,7 @@ end
 
 function Data.valid(data, ownerId, region, tuning, config)
 	if type(data) ~= "table" or data.version ~= VERSION or data.ownerId ~= ownerId
-		or not number(data.credits) or type(data.horse) ~= "boolean" then return false end
+		or not number(data.credits) or type(data.horse) ~= "boolean" or not validName(data.name) then return false end
 
 	local e = data.economy
 	if type(e) ~= "table" or not number(e.revenue) or not number(e.bonuses) or not number(e.expenses)
@@ -65,12 +70,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 		if type(id) ~= "string" then return false end
 		local route = routes[id]
 		if not route then return false end
-		for _, link in route.links do
-			local road = data.roads[link]
-			if region.links[link].planned and road ~= true and not (type(road) == "table" and road.open == true) then
-				return false
-			end
-		end
+		if route.requiresGrowth and not data.grownTowns[route.requiresGrowth] then return false end
 		return true
 	end
 
@@ -81,7 +81,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 		if not integer(index) or index < 1 or index > #vehicles or type(cart) ~= "table" then return false end
 		count += 1
 		if not tuning.vehicles[cart.kind] or (cart.kind == "horse" and not data.horse)
-			or not region.nodes[cart.node] or type(cart.paused) ~= "boolean" then return false end
+			or not region.nodes[cart.node] or type(cart.paused) ~= "boolean" or not validName(cart.name) then return false end
 		if (cart.route ~= nil and not validRoute(cart.route))
 			or (cart.pending ~= nil and (not cart.route or not validRoute(cart.pending))) then
 			return false
@@ -92,6 +92,10 @@ function Data.valid(data, ownerId, region, tuning, config)
 				or (trip.service and not e.service) then return false end
 			reserved += trip.cost
 		end
+		local disruption = cart.disruption
+		if disruption ~= nil and (type(disruption) ~= "table" or not cart.route or cart.returning
+			or (disruption.done ~= true and not number(disruption.delay) and not number(disruption.remaining))
+			or (disruption.paid ~= nil and type(disruption.paid) ~= "boolean")) then return false end
 	end
 	return count == #vehicles and vehicles[1].kind == "ox" and data.credits >= reserved
 end
@@ -99,6 +103,7 @@ end
 function Data.capture(company, projects, world, region, now, fleet)
 	local data = {
 		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
+		name = company.name,
 		vehicles = fleet:snapshot(company), roads = {}, economy = company.economy:snapshot(company.fleet),
 		deliveredByTown = table.clone(company.deliveredByTown), grownTowns = table.clone(company.grownTowns),
 	}

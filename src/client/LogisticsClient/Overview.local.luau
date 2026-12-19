@@ -7,6 +7,8 @@ local player = Players.LocalPlayer
 local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShared")
 local region = require(shared:WaitForChild("Region"))
 local tuning = require(shared:WaitForChild("Tuning"))
+local Roads = require(shared:WaitForChild("RoadNetwork"))
+local Clock = require(shared:WaitForChild("WorldClock"))
 local request = shared:WaitForChild("CompanyRequest")
 local delivery = shared:WaitForChild("FreightDelivered")
 local milestone = shared:WaitForChild("CompanyMilestone")
@@ -71,10 +73,12 @@ local function balance(key)
 	return player:GetAttribute(key) or 0
 end
 local objectiveAction
+local clockText = "08:00"
 
 local function refresh()
-	hud.Text = string.format("%d credits   |   %s\nRevenue %d  ·  Expenses %d  ·  Est. op. profit %d",
-		balance("Treasury"), player:GetAttribute("Era") or "Ox Cart",
+	if not world.Parent or not world:FindFirstChild("grain") then return end
+	hud.Text = string.format("%s  ·  %d credits  ·  %s\nRevenue %d  ·  Expenses %d  ·  Est. op. profit %d",
+		clockText, balance("Treasury"), player:GetAttribute("Era") or "Ox Cart",
 		balance("GrossRevenue"), balance("OperatingExpenses"), balance("EstimatedOperatingProfit"))
 	local status = player:GetAttribute("CompanyStatus")
 	objectiveAction = nil
@@ -160,13 +164,29 @@ local freightToast = widget("FreightToast","",380,48,UDim2.new(0.5,0,0,153))
 freightToast.TextWrapped = true
 freightToast.Visible = false
 freightToast.ZIndex = 11
-local milestoneToast = widget("MilestoneToast", "",380,52,UDim2.new(0.5,0,0,216))
+local milestoneToast = widget("MilestoneToast", "",380,52,UDim2.new(0.5,0,0,216),true)
 milestoneToast.BackgroundColor3 = gold
 milestoneToast.TextColor3 = ink
 milestoneToast.TextWrapped = true
 milestoneToast.ZIndex = 12
 milestoneToast.Visible = false
 local fleetToggle = widget("FleetToggle","Fleet",108,44,UDim2.new(1,-66,0,27),true)
+local runToggle = widget("RunToggle","Run",88,44,UDim2.fromOffset(59,164),true)
+local headquartersButton = widget("HeadquartersMap","Dispatch map",116,44,UDim2.new(0.5,0,1,-35),true)
+local returnButton = widget("ReturnHQ","Return to HQ",116,44,UDim2.new(1,-68,1,-87),true)
+local vehicleButton = widget("VehicleActions","Vehicle",116,44,UDim2.new(1,-68,1,-138),true)
+local dismountButton = widget("Dismount","Dismount",116,44,UDim2.new(1,-68,1,-189),true)
+local playerMarker = widget("PlayerMarker","▲",28,28,UDim2.new())
+playerMarker.TextSize = 22
+playerMarker.BackgroundColor3 = Color3.fromHex("633ABA")
+playerMarker.ZIndex = 4
+playerMarker.Visible = false
+headquartersButton.Visible = false
+returnButton.Visible = false
+vehicleButton.Visible = false
+dismountButton.Visible = false
+local dispatch
+local vehicleMarkers = {}
 local fleetPanel, refreshFleet = require(script.Parent:WaitForChild("FleetPanel")).mount(
 	gui, player, region, tuning, send, world, freight, {ink = ink, teal = teal, gold = gold}
 )
@@ -176,6 +196,7 @@ end
 player:GetAttributeChangedSignal("FleetCount"):Connect(refreshFleetToggle)
 refreshFleetToggle()
 local function showFleet(visible)
+	if visible and dispatch then dispatch:close() end
 	fleetPanel.Visible = visible
 	refreshFleetToggle()
 	refreshFleet()
@@ -187,23 +208,39 @@ local feedbackUntil = 0
 local toastUntil = 0
 local milestoneUntil = 0
 local celebrationUntil = 0
+local notifyKind, notifyId
+local firstDeliveryShown = balance("DeliveredUnits") > 0
 request.OnClientEvent:Connect(function(message)
 	feedback.Text = message
 	feedback.Visible = true
 	feedbackUntil = time() + 4
 end)
-milestone.OnClientEvent:Connect(function(message)
+milestone.OnClientEvent:Connect(function(message, kind, id)
+	if kind == "dispatch" then
+		if dispatch then
+			showFleet(false)
+			dispatch:open()
+		end
+		return
+	end
+	notifyKind, notifyId = kind, id
 	milestoneToast.Text = message
 	milestoneToast.Visible = true
 	milestoneUntil = time() + 6
 end)
 delivery.OnClientEvent:Connect(function(quantity, cargo, payment, reward, repaid)
+	if not reward and firstDeliveryShown and repaid == 0 then return end
 	if not reward and time() < celebrationUntil then return end
+	firstDeliveryShown = true
 	local text = string.format("%d %s delivered  ·  +%d credits", quantity, string.lower(cargo), payment)
 	if repaid > 0 then text ..= string.format("\nDispatch advance repaid: %d", repaid) end
 	if reward then
 		text ..= string.format("\nContract complete  ·  +%d bonus", reward)
 		celebrationUntil = time() + 6
+		notifyKind, notifyId = "fleet", nil
+		milestoneToast.Text = "Grain service established · Inspect Fleet"
+		milestoneToast.Visible = true
+		milestoneUntil = time() + 7
 	end
 	freightToast.Text = text
 	freightToast.BackgroundColor3 = reward and gold or teal
@@ -216,6 +253,15 @@ local markers = {}
 local selected
 local alignment = "direct"
 local strategic = false
+local modeInitialized = false
+local running = false
+local touchRun = false
+local function setRun(enabled)
+	if running == enabled then return end
+	running = enabled
+	runToggle.Text = enabled and "Walk" or "Run"
+	send("Run", nil, enabled)
+end
 local center = Vector3.new(0,10,0)
 local height = 500
 local function shortView()
@@ -289,9 +335,15 @@ local function updateSelection()
 		local distance = 0
 		local from = region.nodes[link.from].pos
 		for _, to in points do distance += (to - from).Magnitude from = to end
-		local roundTrip = distance * 2 / tuning.vehicles.ox.speed + tuning.loadingSeconds + tuning.unloadingSeconds
-		detail.Text = ("%s\n%s · %d studs · ~%ds ox round trip · %ds build"):format(
-			markerData.info, spec.name, math.round(distance), math.round(roundTrip), tuning.roadBuildSeconds)
+		local ox = tuning.vehicles.ox
+		local supply, demand = freight[link.from].Grain, freight[link.to].Grain
+		local baseDistance = (link.via[1] - region.nodes[link.from].pos).Magnitude
+			+ (region.nodes[link.to].pos - link.via[1]).Magnitude
+		local _, before, _, currentNet = Roads.estimate(tuning, ox, baseDistance / (ox.speed * tuning.roadQuality.unimproved.speed), supply, demand)
+		local load, after, revenue, improvedNet = Roads.estimate(tuning, ox, distance / ox.speed, supply, demand)
+		detail.Text = ("%s · %s\n%d studs · ~%ds now → %ds graded · %ds build\nEst. %d/%d loaded · %d revenue / %d cost · %+.1f net/min"):format(
+			markerData.info, spec.name, math.round(distance), math.round(before), math.round(after),
+			tuning.roadQuality.graded.seconds, load, ox.capacity, revenue, ox.tripCost, improvedNet - currentNet)
 		commission.Text = ("Build · %d credits"):format(spec.cost)
 	elseif state == "Building" then
 		local remaining = math.max(0, math.ceil((world[id]:GetAttribute("FinishAt") or 0) - workspace:GetServerTimeNow()))
@@ -371,7 +423,7 @@ local function layout()
 	hud.Size = UDim2.fromOffset(math.min(448, usableWidth), 50)
 	hud.TextSize = compact and 13 or 14
 	objective.Size = UDim2.fromOffset(math.min(448, usableWidth), 40)
-	detail.Size = UDim2.fromOffset(math.min(482, usableWidth), 58)
+	detail.Size = UDim2.fromOffset(math.min(482, usableWidth), 66)
 	detail.Visible = strategic and not fleetPanel.Visible and (selected ~= nil or not shortView())
 	feedback.Size = UDim2.fromOffset(math.min(380, usableWidth), 36)
 	freightToast.Size = UDim2.fromOffset(math.min(380, usableWidth), 56)
@@ -390,6 +442,7 @@ local function layout()
 	help.Size = UDim2.fromOffset(compact and 170 or 258, 34)
 	zoomIn.Visible = strategic and (touch or compact)
 	zoomOut.Visible = zoomIn.Visible
+	runToggle.Visible = touch and not strategic
 	for _, markerData in markers do
 		markerData.item.Size = UDim2.fromOffset(
 			markerData.route and 76 or (smallMarkers and 122 or 174), 44)
@@ -419,6 +472,10 @@ for id,link in region.links do
 end
 
 local function setMode(enabled)
+	if modeInitialized and strategic == enabled then return end
+	modeInitialized = true
+	setRun(false)
+	touchRun = false
 	strategic = enabled
 	local camera = workspace.CurrentCamera
 	detail.Visible = enabled
@@ -445,6 +502,67 @@ local function setMode(enabled)
 end
 
 setMode(false)
+local function navigate(kind, id)
+	if dispatch then dispatch:close() end
+	if kind == "travel" then
+		setMode(false)
+		send("Travel", id)
+	elseif kind == "fleet" then
+		showFleet(true)
+	else
+		showFleet(false)
+		setMode(true)
+		if id then
+			selected = id
+			alignment = "direct"
+			updateSelection()
+		end
+	end
+end
+dispatch = require(script.Parent.DispatchPanel).new(gui, player, region, world, tuning,
+	{ink = ink, teal = teal}, send, navigate)
+milestoneToast.Activated:Connect(function()
+	if notifyKind == "vehicle" then
+		showFleet(false)
+		dispatch:open(notifyId)
+	elseif notifyKind then
+		navigate(notifyKind, notifyId)
+	end
+	milestoneToast.Visible = false
+end)
+runToggle.Activated:Connect(function()
+	if strategic or player:GetAttribute("RidingVehicle") then return end
+	touchRun = not touchRun
+	setRun(touchRun)
+end)
+headquartersButton.Activated:Connect(function() send("OpenDispatch") end)
+returnButton.Activated:Connect(function()
+	dispatch:close()
+	setMode(false)
+	send("ReturnHQ")
+end)
+dismountButton.Activated:Connect(function() send("Dismount") end)
+local nearbyVehicle
+vehicleButton.Activated:Connect(function()
+	showFleet(false)
+	dispatch:open(player:GetAttribute("RidingVehicle") or nearbyVehicle)
+end)
+player.CharacterAdded:Connect(function()
+	touchRun = false
+	setRun(false)
+end)
+player:GetAttributeChangedSignal("RidingVehicle"):Connect(function()
+	touchRun = false
+	setRun(false)
+end)
+input.TextBoxFocused:Connect(function()
+	touchRun = false
+	setRun(false)
+end)
+input.WindowFocusReleased:Connect(function()
+	touchRun = false
+	setRun(false)
+end)
 objective.Activated:Connect(function()
 	if objectiveAction == "fleet" then
 		showFleet(true)
@@ -460,6 +578,15 @@ toggle.Activated:Connect(function() setMode(not strategic) end)
 input.InputBegan:Connect(function(event,used)
 	if not used and event.KeyCode == keys.M then setMode(not strategic) end
 end)
+actions:BindActionAtPriority("LogisticsRun", function(_, state, event)
+	if state == Enum.UserInputState.Begin and not strategic and not input:GetFocusedTextBox() then
+		setRun(true)
+	elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+		local other = event.KeyCode == keys.LeftShift and keys.RightShift or keys.LeftShift
+		if not input:IsKeyDown(other) then setRun(false) end
+	end
+	return input:GetFocusedTextBox() and Enum.ContextActionResult.Pass or Enum.ContextActionResult.Sink
+end, false, 4000, keys.LeftShift, keys.RightShift)
 input.InputChanged:Connect(function(event, processed)
 	if strategic and not processed and event.UserInputType == Enum.UserInputType.MouseWheel then
 		zoom(event.Position.Z)
@@ -482,14 +609,75 @@ local function held(key, alternate)
 	return (input:IsKeyDown(key) or input:IsKeyDown(alternate)) and 1 or 0
 end
 local nextRefresh = 0
+local nextClock = 0
+run.Heartbeat:Connect(function()
+	if not world.Parent then return end
+	local epoch = world:GetAttribute("ClockEpoch")
+	if not epoch or time() < nextClock then return end
+	nextClock = time() + .25
+	local hour = Clock.hour(epoch, workspace:GetServerTimeNow(), tuning.daySeconds)
+	local shown = ("%02d:%02d"):format(math.floor(hour), math.floor(hour % 1 * 60))
+	if shown ~= clockText then
+		clockText = shown
+		refresh()
+	end
+end)
 run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function(dt)
+	if not world.Parent then return end
 	local camera = workspace.CurrentCamera
 	if feedback.Visible and time() >= feedbackUntil then feedback.Visible = false end
 	if freightToast.Visible and time() >= toastUntil then freightToast.Visible = false end
 	if milestoneToast.Visible and time() >= milestoneUntil then milestoneToast.Visible = false end
-	if fleetPanel.Visible and time() >= nextRefresh then
+	if time() >= nextRefresh then
 		nextRefresh = time() + 0.5
-		refreshFleet()
+		if fleetPanel.Visible then refreshFleet() end
+		if dispatch.panel.Visible then dispatch:refresh() end
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		local rider = player:GetAttribute("RidingVehicle")
+		nearbyVehicle = nil
+		local hq = world[region.start.depot]:FindFirstChild("Headquarters")
+		local delta = root and hq and root.Position - hq.DispatchMap.Position
+		headquartersButton.Visible = not strategic and delta ~= nil and delta ~= false
+			and math.abs(delta.X) < 11.6 and delta.Z > -6.5 and delta.Z < 14.4 and math.abs(delta.Y) < 7
+		if root then
+			local worldFleet = world:FindFirstChild("Fleet")
+			local models = worldFleet and worldFleet:FindFirstChild(player:GetAttribute("CompanyId") or "")
+			for _, cart in fleet:GetChildren() do
+				local asset = models and models:FindFirstChild(cart.Name) or world[region.start.depot]:FindFirstChild(cart.Name)
+				if asset then
+					local icon = vehicleMarkers[cart]
+					if not icon then
+						local button = widget("Map_" .. cart.Name, "■", 32, 32, UDim2.new(),true)
+						button.ZIndex = 3
+						button.Visible = false
+						button.Activated:Connect(function()
+							showFleet(false)
+							dispatch:open(cart.Name)
+						end)
+						icon = {button = button}
+						vehicleMarkers[cart] = icon
+					end
+					icon.asset = asset
+					icon.button.BackgroundColor3 = cart:GetAttribute("Status") == "Disrupted" and Color3.fromHex("9E4F28") or ink
+				end
+				if asset and (root.Position - asset:GetPivot().Position).Magnitude <= tuning.disruption.range then
+					nearbyVehicle = cart.Name
+				end
+			end
+		end
+		returnButton.Visible = player:GetAttribute("ReturnAvailable") == true
+		dismountButton.Visible = rider ~= nil
+		vehicleButton.Visible = rider ~= nil or nearbyVehicle ~= nil
+	end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if strategic and root then
+		local point, visible = camera:WorldToScreenPoint(root.Position + Vector3.yAxis*4)
+		playerMarker.Visible = visible
+		playerMarker.Position = UDim2.fromOffset(point.X, point.Y)
+		local facing = root.CFrame.LookVector
+		playerMarker.Rotation = math.deg(math.atan2(facing.X, -facing.Z))
+	else
+		playerMarker.Visible = false
 	end
 	if strategic then
 		if selected and region.links[selected] and world[selected]:GetAttribute("State") == "Building" then
@@ -515,5 +703,10 @@ run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function
 		local buildable = m.route and world[id]:GetAttribute("State") ~= "Open"
 		item.BackgroundColor3 = (active or buildable) and gold or (m.route and ink or teal)
 		item.TextColor3 = (active or buildable) and ink or Color3.new(1,1,1)
+	end
+	for _, marker in vehicleMarkers do
+		local point, visible = camera:WorldToScreenPoint(marker.asset:GetPivot().Position + Vector3.yAxis*5)
+		marker.button.Visible = strategic and visible
+		marker.button.Position = UDim2.fromOffset(point.X, point.Y)
 	end
 end)

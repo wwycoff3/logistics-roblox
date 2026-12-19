@@ -16,9 +16,9 @@ function Storage.localAdapter()
 	end
 end
 
-function Storage.cloudAdapter()
+function Storage.cloudAdapter(scope)
 	return function(key, transform, userId)
-		local store = DataStoreService:GetDataStore("LogisticsCompanies")
+		local store = DataStoreService:GetDataStore("LogisticsCompanies", scope or "global")
 		return store:UpdateAsync(key, function(value)
 			local nextValue = transform(value)
 			if nextValue ~= nil then return nextValue, {userId} end

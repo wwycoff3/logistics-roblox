@@ -1,10 +1,12 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 
 local shared = ReplicatedStorage:WaitForChild("LogisticsShared")
 local region = require(shared:WaitForChild("Region"))
 local tuning = require(shared:WaitForChild("Tuning"))
+local Clock = require(shared:WaitForChild("WorldClock"))
 local landscape = require(script.Parent:WaitForChild("Landscape"))
 local Fleet = require(script.Parent:WaitForChild("Fleet"))
 local Economy = require(script.Parent:WaitForChild("FreightEconomy"))
@@ -12,6 +14,7 @@ local FreightConfig = require(script.Parent:WaitForChild("FreightConfig"))
 local Data = require(script.Parent:WaitForChild("CompanyData"))
 local Storage = require(script.Parent:WaitForChild("CompanyStorage"))
 local Progression = require(script.Parent:WaitForChild("Progression"))
+local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
 
 landscape.generate(region)
 local world = workspace.LogisticsRegion
@@ -21,7 +24,8 @@ local active
 local shuttingDown = false
 local cloud = game.GameId > 0 and script:GetAttribute("CloudUniverseId") == game.GameId
 	and (not RunService:IsStudio() or script:GetAttribute("AllowStudioCloudTest") == true)
-local storage = Storage.new(cloud and Storage.cloudAdapter() or Storage.localAdapter(), {
+local testScope = RunService:IsStudio() and script:GetAttribute("TestDataStoreScope") or nil
+local storage = Storage.new(cloud and Storage.cloudAdapter(testScope) or Storage.localAdapter(), {
 	attempts = 3, retryDelay = 1, leaseSeconds = 150,
 })
 local request = Instance.new("RemoteEvent")
@@ -30,6 +34,14 @@ local delivery = Instance.new("RemoteEvent")
 delivery.Name = "FreightDelivered"
 local milestone = Instance.new("RemoteEvent")
 milestone.Name = "CompanyMilestone"
+local function currentCompany(player)
+	if active and active.player == player and active.company and not active.closing and not active.frozen
+		and active.session.expires > os.time() + 2 then return active.company end
+	return nil
+end
+local operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
+	milestone:FireClient(player, ...)
+end)
 
 local function sectionsFor(id, alignment)
 	world[id]:SetAttribute("Alignment", alignment)
@@ -42,7 +54,7 @@ end
 local function beginProject(company, id, alignment, now, remaining, savedSeconds)
 	local road = world[id]
 	local points, sections = sectionsFor(id, alignment)
-	local paved = math.floor(math.clamp(1 - remaining / tuning.roadBuildSeconds, 0, 1) * #sections)
+	local paved = math.floor(math.clamp(1 - remaining / tuning.roadQuality.graded.seconds, 0, 1) * #sections)
 	for i = 1, paved do landscape.finishSection(sections[i]) end
 	local direction = (points[3] - points[2]).Unit
 	local site, post = landscape.workPost(road, points[2] + direction:Cross(Vector3.yAxis) * 8)
@@ -62,7 +74,7 @@ local function beginProject(company, id, alignment, now, remaining, savedSeconds
 	road:SetAttribute("FinishAt", project.finish)
 	road:SetAttribute("SavedSeconds", savedSeconds)
 	road:SetAttribute("State", "Building")
-	prompt.Enabled = savedSeconds < tuning.roadBuildSeconds * tuning.maxAssistFraction
+	prompt.Enabled = savedSeconds < tuning.roadQuality.graded.seconds * tuning.maxAssistFraction
 
 	prompt.Triggered:Connect(function(worker)
 		if not active or active.player ~= worker or active.closing or active.frozen
@@ -76,7 +88,7 @@ local function beginProject(company, id, alignment, now, remaining, savedSeconds
 
 		local time = workspace:GetServerTimeNow()
 		if time < project.nextAssist or time >= project.finish then return end
-		local cap = tuning.roadBuildSeconds * tuning.maxAssistFraction
+		local cap = tuning.roadQuality.graded.seconds * tuning.maxAssistFraction
 		local saved = math.min(tuning.assistSeconds, cap - project.saved, project.finish - time)
 		if saved <= 0 then return end
 
@@ -95,6 +107,7 @@ local function restoreRoads(company, roads, now)
 		if saved == true or saved.open or saved.remaining == 0 then
 			local _, sections = sectionsFor(id, alignment)
 			for _, section in sections do landscape.finishSection(section) end
+			world[id]:SetAttribute("Quality", "graded")
 			world[id]:SetAttribute("State", "Open")
 		else
 			beginProject(company, id, alignment, now, saved.remaining, saved.saved)
@@ -108,9 +121,12 @@ local function commission(company, id, alignment, now)
 	if world[id]:GetAttribute("State") ~= "Available" then return "This road has already been commissioned." end
 	local option = tuning.roadAlignments[alignment]
 	if not option or (alignment == "western" and not link.alternate) then return "Select a valid alignment." end
-	if not company.economy:canInvest(option.cost) then return "Not enough available credits to commission this road." end
-	beginProject(company, id, alignment, now, tuning.roadBuildSeconds, 0)
-	company.economy:invest(option.cost)
+	local grade = tuning.roadQuality.graded
+	if not grade.available or (grade.technology and not company[grade.technology]) then return "This upgrade is locked." end
+	local cost = option.cost or grade.cost
+	if not company.economy:canInvest(cost) then return "Not enough available credits to commission this road." end
+	beginProject(company, id, alignment, now, grade.seconds, 0)
+	company.economy:invest(cost)
 	return option.name .. " road commissioned."
 end
 
@@ -121,6 +137,9 @@ local function resetWorld()
 	landscape.generate(region)
 	world = workspace.LogisticsRegion
 	fleet = Fleet.new(region, tuning, world, landscape)
+	operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
+		milestone:FireClient(player, ...)
+	end)
 end
 
 local loadMessages = {
@@ -157,6 +176,7 @@ local function initialize(player)
 		id = "company_" .. userId, ownerId = userId, player = player, credits = data.credits,
 		depot = region.start.depot, fleet = {}, cartsById = {}, nextRequest = 0, lastRequestId = 0,
 		horse = data.horse, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
+		landscape = landscape, notify = function(...) milestone:FireClient(player, ...) end,
 	}
 	local now = workspace:GetServerTimeNow()
 	local ok, err = pcall(function()
@@ -166,11 +186,11 @@ local function initialize(player)
 		end, data.economy, tuning.vehicles.ox.tripCost, function(id, quantity)
 			company.progression:record(id, quantity)
 		end)
-		company.progression = Progression.new(region, tuning, world, landscape, company, player, function(message)
-			milestone:FireClient(player, message)
-		end)
+		company.progression = Progression.new(region, tuning, world, landscape, company, player, company.notify)
 		fleet:initialize(company, player, data.vehicles)
 		fleet:restore(company, data.vehicles, now)
+		operations:setCompanyName(company, data.name or tuning.defaultCompanyName)
+		operations:setRunning(company, false)
 	end)
 	if not ok then
 		warn("Company restore failed", err)
@@ -211,6 +231,10 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 	if type(requestId) ~= "number" or requestId % 1 ~= 0 or requestId > 2^53 - 1
 		or requestId <= company.lastRequestId then return end
 	company.lastRequestId = requestId
+	if action == "Run" and type(value) == "boolean" and target == nil then
+		operations:setRunning(company, value)
+		return
+	end
 	local now = workspace:GetServerTimeNow()
 	if now < company.nextRequest then return end
 	company.nextRequest = now + 0.2
@@ -230,6 +254,36 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		message = fleet:pause(company, target, value, now)
 	elseif action == "Recover" and target == nil and value == nil then
 		message = company.economy:recover()
+	elseif action == "Travel" and type(target) == "string" and value == nil then
+		message = operations:travel(company, target)
+	elseif action == "OpenDispatch" and target == nil and value == nil then
+		if operations:atHeadquarters(player) then milestone:FireClient(player, "", "dispatch") end
+		return
+	elseif action == "ReturnHQ" and target == nil and value == nil and company.excursion then
+		operations:returnHome(company)
+		message = "Returned to headquarters."
+	elseif action == "Dismount" and target == nil and value == nil and company.rider then
+		operations:dismount(company, true)
+		message = "Dismounted."
+	elseif action == "Repair" and type(target) == "string" and value == nil then
+		local cart = company.cartsById[target]
+		message = cart and operations:nearVehicle(company, cart) and fleet:repair(cart, now)
+			or "Move closer to your vehicle to repair it."
+	elseif action == "Rename" and type(target) == "string" and type(value) == "string" then
+		local cart = company.cartsById[target]
+		if (target ~= "company" and not cart) or now < (company.nextName or 0) then return end
+		company.nextName = now + 3
+		local name = PlayerOperations.filterName(player, value, tuning.maxNameLength)
+		if currentCompany(player) ~= company then return end
+		if not name then
+			message = "That name could not be accepted. Try another."
+		elseif cart then
+			fleet:nameCart(cart, name)
+			message = "Vehicle renamed."
+		else
+			operations:setCompanyName(company, name)
+			message = "Company renamed."
+		end
 	else
 		message = "Invalid company request."
 	end
@@ -243,6 +297,7 @@ end
 local function freeze(slot)
 	if slot.frozen then return end
 	slot.frozen = true
+	operations:dismount(slot.company, true)
 	slot.frozenAt = workspace:GetServerTimeNow()
 	slot.player:SetAttribute("CompanyStatus", "Saving stopped. Rejoin to reopen your company.")
 end
@@ -268,6 +323,7 @@ local function close(slot)
 	slot.closing = true
 	slot.frozenAt = slot.frozenAt or workspace:GetServerTimeNow()
 	if not slot.company then return end -- The outstanding load releases its own lease.
+	operations:dismount(slot.company, false)
 	while slot.saving do task.wait() end
 	local ok = storage:save(slot.session, capture(slot), true)
 	if not ok then
@@ -276,6 +332,53 @@ local function close(slot)
 	end
 	resetWorld()
 	active = nil
+end
+
+if cloud and RunService:IsStudio() and type(testScope) == "string" and testScope ~= "" and testScope ~= "global"
+	and script:GetAttribute("DeveloperResetEnabled") == true then
+	local reset = Instance.new("BindableFunction")
+	reset.Name = "LogisticsDeveloperReset"
+	local authorization = {}
+	local allowed = script:GetAttribute("ResetDeveloperUserIds")
+	if type(allowed) == "string" then
+		for entry in string.gmatch(allowed, "[^,]+") do
+			local id = entry:match("^%s*(%d+)%s*$")
+			if id then authorization[tonumber(id)] = true end
+		end
+	end
+	local challenges = {}
+	reset.OnInvoke = function(operator, targetId, confirmation)
+		if typeof(operator) ~= "Instance" or not operator:IsA("Player") or operator.Parent ~= Players
+			or not authorization[operator.UserId] then return false, "Unauthorized." end
+		local slot = active
+		if type(targetId) ~= "number" or not slot or not currentCompany(slot.player) or slot.player.UserId ~= targetId then
+			return false, "The target company must be loaded in this test server."
+		end
+		local now = os.clock()
+		if confirmation == nil then
+			local token = game:GetService("HttpService"):GenerateGUID(false)
+			challenges[operator.UserId] = {token = token, session = slot, expires = now + 30}
+			return false, token
+		end
+		local challenge = challenges[operator.UserId]
+		challenges[operator.UserId] = nil
+		if not challenge or challenge.session ~= slot or challenge.token ~= confirmation or now >= challenge.expires then
+			return false, "Reset confirmation expired or did not match."
+		end
+		slot.closing = true
+		operations:dismount(slot.company, false)
+		while slot.saving do task.wait() end
+		local ok = storage:save(slot.session, Data.new(targetId, region), true)
+		if not ok then
+			-- A failed acknowledgement may have committed. The old company must never save again.
+			warn("Reset result unknown for company", targetId)
+		end
+		slot.player:Kick(ok and "Test company reset. Rejoin to start again." or "Reset could not be confirmed. Rejoin to check your save.")
+		resetWorld()
+		active = nil
+		return ok, ok and "Company reset." or "Storage did not confirm the reset."
+	end
+	reset.Parent = game:GetService("ServerStorage")
 end
 
 request.Parent = shared
@@ -294,20 +397,30 @@ end)
 for _, player in Players:GetPlayers() do task.spawn(initialize, player) end
 
 local elapsed = 0
+local nextLighting = 0
 RunService.Heartbeat:Connect(function(dt)
 	elapsed += dt
 	if elapsed < 0.05 then return end
 	local step = elapsed
 	elapsed = 0
+	local now = workspace:GetServerTimeNow()
+	local epoch = world.Parent and world:GetAttribute("ClockEpoch")
+	if epoch and now >= nextLighting then
+		nextLighting = now + 0.2
+		local hour = Clock.hour(epoch, now, tuning.daySeconds)
+		local sun = Clock.daylight(hour)
+		Lighting.ClockTime = hour
+		Lighting.Brightness = 1.45 + sun * 1.2
+		Lighting.OutdoorAmbient = Color3.fromRGB(97, 107, 138):Lerp(Color3.fromRGB(164, 167, 165), sun)
+	end
 	local slot = active
 	if not slot or not slot.company or slot.closing or slot.frozen then return end
 	if slot.session.expires <= os.time() + 2 then
 		if not slot.saving then freeze(slot) end
 		return
 	end
-	local now = workspace:GetServerTimeNow()
 	for id, project in projects do
-		local progress = math.clamp(1 - (project.finish - now) / tuning.roadBuildSeconds, 0, 1)
+		local progress = math.clamp(1 - (project.finish - now) / tuning.roadQuality.graded.seconds, 0, 1)
 		local sectionCount = math.floor(progress * #project.sections)
 		for i = project.paved + 1, sectionCount do
 			landscape.finishSection(project.sections[i])
@@ -315,12 +428,21 @@ RunService.Heartbeat:Connect(function(dt)
 		project.paved = sectionCount
 		if now >= project.finish then
 			project.site:Destroy()
+			project.road:SetAttribute("Quality", "graded")
 			project.road:SetAttribute("State", "Open")
+			slot.company.notify("Graded road completed", "road", id)
 			projects[id] = nil
 		end
 	end
 	local company = slot.company
 	company.economy:update(now)
 	for _, cart in company.fleet do fleet:step(cart, now, step) end
+	operations:step(company)
+	local tech = tuning.horseTechnology
+	if not company.horse and not company.techNotified and company.economy.service
+		and company.progression.total >= tech.deliveries and company.economy:canInvest(tech.price) then
+		company.techNotified = true
+		company.notify("Horse Wagon technology is available", "fleet")
+	end
 	if time() >= slot.nextSave and not slot.saving then autosave(slot) end
 end)

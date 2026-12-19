@@ -1,0 +1,60 @@
+local Roads = {}
+
+function Roads.path(region, world, from, ids)
+	local points = {region.nodes[from].pos + Vector3.yAxis * 0.2}
+	local segments = {}
+	local node = from
+	for _, id in ids do
+		local link = region.links[id]
+		local alignment = world[id]:GetAttribute("Alignment") or "direct"
+		local via = alignment == "western" and link.alternate or link.via
+		local segment = {road = world[id], alignment = alignment}
+		if link.from == node then
+			for _, point in via do
+				table.insert(points, point + Vector3.yAxis * 0.2)
+				table.insert(segments, segment)
+			end
+			node = link.to
+		else
+			for i = #via, 1, -1 do
+				table.insert(points, via[i] + Vector3.yAxis * 0.2)
+				table.insert(segments, segment)
+			end
+			node = link.from
+		end
+		table.insert(points, region.nodes[node].pos + Vector3.yAxis * 0.2)
+		table.insert(segments, segment)
+	end
+	return points, segments
+end
+
+function Roads.multiplier(tuning, segment, improved)
+	if not segment then return 1 end
+	if segment.road.Name == improved then return tuning.roadQuality.graded.speed end
+	local quality = segment.road:GetAttribute("Quality")
+	if segment.alignment ~= (segment.road:GetAttribute("Alignment") or "direct") then quality = "unimproved" end
+	return (tuning.roadQuality[quality] or tuning.roadQuality.unimproved).speed
+end
+
+function Roads.seconds(tuning, speed, points, segments, improved)
+	local duration = 0
+	for i = 2, #points do
+		duration += (points[i] - points[i - 1]).Magnitude / (speed * Roads.multiplier(tuning, segments[i - 1], improved))
+	end
+	return duration
+end
+
+function Roads.estimate(tuning, vehicle, seconds, supply, demand)
+	local capacity = math.min(vehicle.capacity, supply:GetAttribute("Available"), demand:GetAttribute("Available"))
+	local payment = demand:GetAttribute("Payment")
+	local fullTrip = seconds * 2 + tuning.loadingSeconds + tuning.unloadingSeconds
+		+ tuning.disruption.chance * tuning.disruption.seconds
+	local rate = math.min(vehicle.capacity * 60 / fullTrip,
+		supply:GetAttribute("UnitsPerMinute"), demand:GetAttribute("UnitsPerMinute"))
+	-- Once the opening stock is gone, dispatch can fall to single-unit loads.
+	local typicalLoad = math.clamp(rate * fullTrip / 60, 1, vehicle.capacity)
+	local netPerMinute = rate * (payment - vehicle.tripCost / typicalLoad)
+	return capacity, fullTrip, capacity * payment, math.max(0, netPerMinute)
+end
+
+return Roads

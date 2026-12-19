@@ -4,7 +4,7 @@ local Contract = require(script.Parent.FreightContract)
 local Economy = {}
 Economy.__index = Economy
 
-local function registerLocations(config, parent, kind, now, saved)
+local function registerLocations(config, parent, kind, now, saved, grown)
 	local locations = {}
 	for id, commodities in config do
 		local location = Instance.new("Folder")
@@ -12,6 +12,11 @@ local function registerLocations(config, parent, kind, now, saved)
 		location.Parent = parent
 		locations[id] = {}
 		for name, spec in commodities do
+			spec = table.clone(spec)
+			if grown and grown[id] then
+				spec.capacity += Config.growth.capacity
+				spec.unitsPerMinute += Config.growth.unitsPerMinute
+			end
 			local restored = saved[id] and saved[id][name]
 			local amount = restored and math.min(restored, spec.capacity) or spec.initial
 			local display = Instance.new("Folder")
@@ -48,7 +53,7 @@ function Economy.new(company, player, now, notify, data, defaultTripCost, delive
 		bonuses = data.bonuses, expenses = data.expenses, defaultTripCost = defaultTripCost,
 		delivered = delivered,
 		supply = registerLocations(Config.supply, display, "Supply", now, data.supply),
-		demand = registerLocations(Config.demand, display, "Demand", now, data.demand),
+		demand = registerLocations(Config.demand, display, "Demand", now, data.demand, company.grownTowns),
 		contract = Contract.new(Config.firstContract, display, data.contractUnits, data.contractComplete),
 	}, Economy)
 	if data.service then self:establishService(data.service.revenue, data.service.expenses) end
@@ -105,6 +110,24 @@ local function publishStock(stock)
 	if stock.display:GetAttribute("Available") ~= units then
 		stock.display:SetAttribute("Available", units)
 	end
+end
+
+function Economy:expandDemand(id)
+	for _, stock in self.demand[id] do
+		stock.spec.capacity += Config.growth.capacity
+		stock.spec.unitsPerMinute += Config.growth.unitsPerMinute
+		stock.amount = math.min(stock.spec.capacity, stock.amount + Config.growth.openingDemand)
+		stock.display:SetAttribute("Capacity", stock.spec.capacity)
+		stock.display:SetAttribute("UnitsPerMinute", stock.spec.unitsPerMinute)
+		publishStock(stock)
+	end
+end
+
+function Economy:payRepair(cost, service)
+	self.company.credits -= cost
+	self.expenses += cost
+	if service then service:SetAttribute("Expenses", service:GetAttribute("Expenses") + cost) end
+	self:publish()
 end
 
 function Economy:update(now)
