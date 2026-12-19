@@ -1,0 +1,73 @@
+local Config = {}
+Config.geography = {
+	world = {kind="Planet", name="Aster"},
+	mainland = {kind="Continent", name="Mainland", parent="world"},
+	starting = {kind="Region", name="Starting Region", parent="mainland"},
+	Valley = {kind="Local area", parent="starting"},
+	Farmland = {kind="Local area", parent="starting"},
+	Highlands = {kind="Local area", parent="starting"},
+	depot = {kind="Location", parent="Valley"},
+	farm = {kind="Producer", parent="Farmland"},
+	mill = {kind="Producer", parent="Farmland"},
+	mine = {kind="Producer", parent="Highlands"},
+	rivercross = {kind="Settlement", parent="Valley"},
+	kingston = {kind="Settlement", parent="Highlands"},
+	headquarters = {kind="Building", parent="depot"},
+	west = {kind="Corridor", parent="starting"},
+	north = {kind="Corridor", parent="starting"},
+	south = {kind="Corridor", parent="starting"},
+	grain = {kind="Corridor", parent="starting"},
+	crossing = {kind="Corridor", parent="starting"},
+	east = {kind="Corridor", parent="Highlands"},
+	survey = {kind="Landmark", parent="Valley", name="Old Survey Stone"},
+}
+
+Config.entries = {
+	wagon_lead = {category="Technological", name="Horse Wagon workshop notes"},
+	pet_lead = {category="Companions", name="Dog adoption opportunity"},
+	survey = {category="Cultural", name="Old Survey Stone", reward={milestone="survey"}},
+}
+Config.starter = {"depot","headquarters","farm","rivercross","west","north","grain","grain_shortcut","grain_via_depot"}
+Config.towns = {"rivercross","kingston"}
+Config.milestones = {
+	{id="company",name="Establish your company",requirement="Open your company profile.",category="Primary",page="Dispatch"},
+	{id="assignment",name="Dispatch your first vehicle",requirement="Assign a vehicle to a freight route.",category="Primary",page="Routes",target="grain_shortcut"},
+	{id="delivery",name="First paid delivery",requirement="Deliver an assigned shipment.",category="Primary",page="Routes"},
+	{id="contract",name="Complete the grain contract",requirement="Deliver eight units of grain to Rivercross.",category="Commercial",page="Routes",target="grain_shortcut"},
+	{id="service",name="Establish recurring service",requirement="Complete the introductory grain contract.",category="Primary",page="Routes"},
+	{id="road",name="Improve a road",requirement="Commission grading and let construction finish.",category="Optional",page="Map",target="grain"},
+	{id="fleet",name="Expand your fleet",requirement="Purchase an additional vehicle.",category="Optional",page="Vehicles"},
+	{id="settlement",name="Visit a settlement",requirement="Walk into Rivercross or Kingston and discover its travel post.",category="Discovery",page="Map"},
+	{id="survey",name="Find the Old Survey Stone",requirement="Look between headquarters and the North road for the old survey marker.",category="Optional",page="Map"},
+	{id="horse",name="Unlock Horse Wagon technology",requirement="Establish recurring service, deliver 16 units and invest 400 available credits.",category="Primary",page="Technology"},
+	{id="pet",name="Adopt a companion",requirement="Find the dog near a town arrival point and adopt it.",category="Personal",page="Map"},
+	{id="town",name="Help a town grow",requirement="Deliver 20 freight units to one town.",category="Optional",page="Routes"},
+}
+Config.npcs = {
+	farmer = {name="Mara",role="Farmer",site="farm",offset=Vector3.new(-11,0,-5),
+		dialogue="Rivercross needs grain. The shortcut saves distance, and our depot road is a good fallback.",
+		choices={{id="grain",label="Learn about the grain contract",leads={"grain_shortcut","grain_via_depot"},page="Routes",target="grain_shortcut"}}},
+	merchant = {name="Ellis",role="Merchant",site="rivercross",offset=Vector3.new(18,0,14),
+		dialogue="Kingston buys timber and ore. The river crossing connects us when you're ready to expand.",
+		choices={{id="markets",label="Mark the eastern markets",leads={"kingston","mill","mine"},page="Map",target="kingston"},
+			{id="dog",label="Ask about the dog",leads={"pet_lead"},page="Map"}}},
+	inventor = {name="Tess",role="Inventor",site="kingston",offset=Vector3.new(14,0,14),
+		dialogue="A wagon can take more freight on each trip. Build steady grain service and set aside the research credits.",
+		choices={{id="wagon",label="Review the wagon workshop notes",leads={"wagon_lead"},page="Technology"}}},
+}
+Config.surveyPosition = Vector3.new(-55,10,-18)
+
+function Config.entry(region, id)
+	if Config.entries[id] then return Config.entries[id] end
+	if Config.geography[id] then
+		local site = region.nodes[id] or region.links[id] or Config.geography[id]
+		return {category="Geographical", name=site.name or id}
+	end
+	for _,route in region.freight do
+		if route.id == id then
+			return {category="Commercial", name=route.cargo.." to "..region.nodes[route.to].name}
+		end
+	end
+end
+
+return Config

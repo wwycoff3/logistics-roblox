@@ -1,4 +1,5 @@
 local Accounts = require(script.Parent.Accounts)
+local Journey = require(script.Parent.Journey)
 local Data = {}
 local VERSION = 1
 
@@ -16,6 +17,7 @@ local function validName(value)
 end
 
 function Data.migrate(data, region)
+	if not data.journey then data.journey = Journey.initial(region,true) end
 	if data.companion then return end
 	local towns = region.adoptionTowns
 	data.companion = {id = "dog_01", kind = "dog", adopted = false,
@@ -26,7 +28,7 @@ function Data.new(ownerId, region)
 	local data = {
 		version = VERSION, ownerId = ownerId, credits = region.start.credits, horse = false,
 		vehicles = {{kind = "ox", node = region.start.depot, paused = false}}, roads = {},
-		deliveredByTown = {}, grownTowns = {},
+		deliveredByTown = {}, grownTowns = {}, journey = Journey.initial(region,false),
 		economy = {accounts = Accounts.empty(), revenue = 0, bonuses = 0, expenses = 0, advance = 0, contractUnits = 0, contractComplete = false,
 			supply = {}, demand = {}},
 	}
@@ -38,6 +40,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 	if type(data) ~= "table" or data.version ~= VERSION or data.ownerId ~= ownerId
 		or not number(data.credits) or type(data.horse) ~= "boolean" or not validName(data.name) then return false end
 
+	if data.journey ~= nil and not Journey.valid(data.journey,region) then return false end
 	local pet = data.companion
 	if pet ~= nil and (type(pet) ~= "table" or pet.id ~= "dog_01" or pet.kind ~= "dog"
 		or type(pet.adopted) ~= "boolean" or not table.find(region.adoptionTowns,pet.town)
@@ -117,7 +120,13 @@ function Data.valid(data, ownerId, region, tuning, config)
 end
 
 function Data.capture(company, projects, world, region, now, fleet)
+	local journey = company.journey and company.journey.record
+	local discoveryCopy = {}
+	if journey then
+		for id,value in journey.discoveries do discoveryCopy[id] = table.clone(value) end
+	end
 	local data = {
+		journey = journey and {discoveries=discoveryCopy,milestones=table.clone(journey.milestones),legacyTravel=journey.legacyTravel},
 		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
 		name = company.savedName or company.name,
 		companion = company.companion and table.clone(company.companion),

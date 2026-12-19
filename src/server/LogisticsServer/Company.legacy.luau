@@ -16,6 +16,8 @@ local Data = require(script.Parent:WaitForChild("CompanyData"))
 local Storage = require(script.Parent:WaitForChild("CompanyStorage"))
 local Progression = require(script.Parent:WaitForChild("Progression"))
 local Companions = require(script.Parent:WaitForChild("Companions"))
+local Journey = require(script.Parent:WaitForChild("Journey"))
+local NPC = require(script.Parent:WaitForChild("JourneyNPC"))
 local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
 
 landscape.generate(region)
@@ -52,6 +54,8 @@ end
 local operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
 	milestone:FireClient(player, ...)
 end)
+
+NPC.place(world,region,currentCompany)
 
 local function sectionsFor(id, alignment)
 	world[id]:SetAttribute("Alignment", alignment)
@@ -148,6 +152,7 @@ local function resetWorld()
 	world = workspace.LogisticsRegion
 	weather = Weather.new(world, workspace:GetServerTimeNow())
 	fleet = Fleet.new(region, tuning, world, landscape)
+	NPC.place(world,region,currentCompany)
 	operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
 		milestone:FireClient(player, ...)
 	end)
@@ -213,6 +218,7 @@ local function initialize(player)
 			delivery:FireClient(player, ...)
 		end, data.economy, tuning.vehicles.ox.tripCost, function(id, quantity)
 			company.progression:record(id, quantity)
+			if company.journey then company.journey:refresh(false) end
 			local threshold = tuning.notifications.revenueMilestone
 			if company.economy.freightRevenue >= threshold and not company.revenueNotified then
 				company.revenueNotified = true
@@ -222,6 +228,7 @@ local function initialize(player)
 		company.progression = Progression.new(region, tuning, world, landscape, company, player, company.notify)
 		fleet:initialize(company, player, vehicles)
 		fleet:restore(company, data.vehicles, now)
+		company.journey = Journey.new(company,region,world,data.journey)
 		operations:setCompanyName(company, displayName or tuning.defaultCompanyName)
 		if not displayName then company.savedName = data.name end
 		Companions.publish(company, tuning, petName)
@@ -276,7 +283,8 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 
 	local message
 	if action == "Commission" and type(target) == "string" and (value == nil or type(value) == "string") then
-		message = commission(company, target, value or "direct", now)
+		message = company.journey:level(target)>0 and commission(company,target,value or "direct",now)
+			or "Discover this corridor first."
 	elseif action == "BuyCart" and target == nil and value == nil then
 		message = buyVehicle(company, "ox")
 	elseif action == "BuyWagon" and target == nil and value == nil then
@@ -284,7 +292,8 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 	elseif action == "UnlockHorse" and target == nil and value == nil then
 		message = company.progression:unlockHorse()
 	elseif action == "Assign" and type(target) == "string" and type(value) == "string" then
-		message = fleet:assign(company, target, value, now)
+		message = company.journey:level(value)>0 and fleet:assign(company,target,value,now)
+			or "Discover this freight opportunity first."
 	elseif action == "Unassign" and type(target) == "string" and value == nil then
 		message = fleet:unassign(company, target)
 	elseif action == "Pause" and type(target) == "string" and type(value) == "boolean" then
@@ -306,6 +315,8 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		local cart = company.cartsById[target]
 		message = cart and operations:nearVehicle(company, cart) and fleet:repair(cart, now)
 			or "Move closer to your vehicle to repair it."
+	elseif action == "NPCChoice" and type(target) == "string" and type(value) == "string" then
+		message = NPC.choose(company,region,target,value)
 	elseif action == "Adopt" and type(target) == "string" and value == nil then
 		message = Companions.adopt(company,player,target,region,tuning)
 	elseif action == "Rename" and type(target) == "string" and type(value) == "string" then
@@ -336,6 +347,7 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 	else
 		message = "Invalid company request."
 	end
+	company.journey:refresh(false)
 	request:FireClient(player, message)
 end)
 
@@ -483,17 +495,24 @@ RunService.Heartbeat:Connect(function(dt)
 			for _, cart in slot.company.fleet do fleet:updateETA(cart, now) end
 			slot.company.notify(region.links[id].name .. " graded", "road", id)
 			projects[id] = nil
+			slot.company.journey:refresh(false)
 		end
 	end
 	local company = slot.company
 	company.economy:update(now)
 	for _, cart in company.fleet do fleet:step(cart, now, step) end
 	operations:step(company)
-	local tech = tuning.horseTechnology
-	if not company.horse and not company.techNotified and (company.economy.service and 1 or 0) >= tech.services
-		and company.progression.total >= tech.deliveries and company.economy:canInvest(tech.price) then
-		company.techNotified = true
-		company.notify("Horse Wagon technology is available", "technology")
+	if now >= (slot.nextDiscoveryCheck or 0) then
+		slot.nextDiscoveryCheck = now + 0.5
+		local root = not company.rider and NPC.root(company.player)
+		if root then company.journey:visit(root.Position) end
+		if not company.horse and not company.techNotified and company.economy.service then
+			local _,eligible = company.progression:horseRequirements()
+			if eligible then
+				company.techNotified = true
+				company.notify("Horse Wagon technology is available", "technology")
+			end
+		end
 	end
 	if time() >= slot.nextSave and not slot.saving then autosave(slot) end
 end)

@@ -1,5 +1,8 @@
 local Panels = require(script.Parent.FleetPanel)
 local Dispatch = require(script.Parent.DispatchPanel)
+local JourneyUI = require(script.Parent.JourneyUI)
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShared")
+local TechnologyRules = require(shared:WaitForChild("TechnologyRules"))
 local Management = {}
 Management.__index = Management
 
@@ -113,6 +116,8 @@ function Management:show(page,id)
 			or self.ctx.fleet[id]:GetAttribute("Callsign")
 	elseif page == "Vehicles" then
 		self.inspect = id
+	elseif page == "NPC" then
+		self.npc = id
 	elseif page == "Routes" then
 		self.selected = id and self.ctx.fleet:FindFirstChild(id) or self.selected or self.ctx.fleet:FindFirstChild("cart_01")
 		self.route = self.ctx.routes[id] and id or (self.selected and self.selected:GetAttribute("RouteId")) or "grain_shortcut"
@@ -153,9 +158,10 @@ function Management:Technology()
 	local ctx = self.ctx
 	local tuning, player = ctx.tuning,ctx.player
 	local spec, titles = tuning.horseTechnology,{}
-	local services = ctx.freight:FindFirstChild("StarterService") and 1 or 0
-	local units = player:GetAttribute("DeliveredUnits") or 0
-	local eligible = units >= spec.deliveries and services >= spec.services and player:GetAttribute("AvailableCredits") >= spec.price
+	local requirements, eligible = TechnologyRules.horse(tuning, function(kind)
+		if kind == "Services" then return ctx.freight:FindFirstChild("StarterService") and 1 or 0 end
+		return player:GetAttribute(kind) or 0
+	end)
 	for _,branch in tuning.technology do
 		self:heading(branch.title,branch.title:upper())
 		for _,node in branch.nodes do
@@ -171,10 +177,16 @@ function Management:Technology()
 			elseif vehicle then
 				text ..= ("\nHaul %d units at %d studs/s   •   Buy for %d"):format(vehicle.capacity,vehicle.speed,vehicle.price)
 			end
-			if id == "horse" and not unlocked then
-				text ..= ("\nResearch %d cr   •   %d/%d services   •   %d/%d units"):format(spec.price,services,spec.services,units,spec.deliveries)
-			end
 			self:row("Node_" .. id,text,nil,future and "future" or state == "Available" and "selected" or nil)
+			if id == "horse" and not unlocked then
+				for i, requirement in requirements do
+					local status = requirement.met and "Met: " or "Required: "
+					self:row("HorseRequirement_" .. i, status .. requirement.text)
+				end
+				if (JourneyUI.progress(ctx, "D_wagon_lead") or 0) > 0 then
+					self:row("WagonLead", "Workshop notes discovered at Kingston.")
+				end
+			end
 			if id == "horse" and eligible and not unlocked then
 				self:row("UnlockHorse","Research Horse Wagon • " .. spec.price .. " cr",function() ctx.send("UnlockHorse") end)
 			elseif id == "horse" and unlocked then
@@ -214,6 +226,11 @@ function Management:refresh()
 		end)
 	elseif page == "Dispatch" then
 		self.board:refresh(self)
+		self:row("DispatchObjectives", "View objectives", function() ctx.open("Objectives") end)
+	elseif page == "Objectives" then
+		JourneyUI.objectives(self, ctx)
+	elseif page == "NPC" then
+		JourneyUI.npc(self, ctx, self.npc)
 	elseif Panels[page] then
 		Panels[page](self,ctx)
 	else

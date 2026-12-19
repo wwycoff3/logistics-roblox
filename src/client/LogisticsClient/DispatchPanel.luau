@@ -1,3 +1,5 @@
+local JourneyConfig = require(game:GetService("ReplicatedStorage").LogisticsShared.JourneyConfig)
+
 local Dispatch = {}
 Dispatch.__index = Dispatch
 
@@ -14,6 +16,7 @@ local function pin(ctx,map,label,pos,page,id)
 	item.TextSize, item.Font = 12,Enum.Font.GothamBold
 	item.BackgroundColor3, item.TextColor3 = ctx.teal,Color3.new(1,1,1)
 	item.ZIndex, item.Parent = 3,map
+	item.Visible = false
 	Instance.new("UICorner",item)
 	item.Activated:Connect(function() ctx.open(page,id) end)
 	return item
@@ -30,12 +33,22 @@ local function makeMap(ctx,parent)
 	river.Size,river.Position = UDim2.fromScale(30/720,1),UDim2.fromScale(455/720,0)
 	river.BackgroundColor3, river.Parent = Color3.fromHex("4F9EB9"),map
 	local labels = {depot="HQ",rivercross="RC",kingston="K",mill="M",mine="I",farm="F"}
-	for id,node in ctx.region.nodes do pin(ctx,map,labels[id],project(node.pos),"Map",id) end
-	return {frame = map, links = {}, dots = {}}
+	local locations = {}
+	for id,node in ctx.region.nodes do
+		locations[id] = pin(ctx,map,labels[id],project(node.pos),"Map",id)
+	end
+	locations.survey = pin(ctx,map,"S",project(JourneyConfig.surveyPosition),"Map","survey")
+	return {frame = map, locations = locations, links = {}, dots = {}}
 end
 
 local function update(ctx,board)
+	for id,item in board.locations do
+		local discovery = ctx.discovery(id)
+		item.Visible = discovery > 0
+		item.BackgroundColor3 = discovery == 1 and ctx.known or ctx.teal
+	end
 	for id,link in ctx.region.links do
+		if ctx.discovery(id) == 0 then continue end
 		local road = ctx.world[id]
 		local alignment = road:GetAttribute("Alignment") or "direct"
 		local parts = board.links[id]
@@ -74,10 +87,12 @@ local function update(ctx,board)
 			board.dots[cart] = dot
 		end
 		dot.Text = tostring(cart:GetAttribute("Number"))
+		dot.Visible = true
 		dot.BackgroundColor3 = cart:GetAttribute("Status") == "Disrupted" and Color3.fromHex("BB412D") or ctx.ink
 		-- Offset markers at yards so the place pins remain tappable.
 		local offset = 0
-		for _,node in ctx.region.nodes do
+		for id,node in ctx.region.nodes do
+			if ctx.discovery(id) == 0 then continue end
 			local delta = (point-project(node.pos))*board.frame.AbsoluteSize
 			if delta.Magnitude < 20 then
 				offset = (point.Y > 0.82 and -1 or 1)*(20-delta.Magnitude)
@@ -85,6 +100,12 @@ local function update(ctx,board)
 			end
 		end
 		dot.Position = UDim2.new(point.X,0,point.Y,offset)
+	end
+	for cart,dot in board.dots do
+		if not ctx.assets[cart] then
+			dot:Destroy()
+			board.dots[cart] = nil
+		end
 	end
 end
 
@@ -138,17 +159,31 @@ function Dispatch:refresh(menu)
 	menu.index += 1
 	update(ctx,self.board)
 	menu:row("CompanySummary",self:status())
-	menu:row("Legend","Teal lines carry assignments. Thick lines are graded. Orange marks road work.")
+	menu:row("Legend","Blue pins are known. Green pins are explored. Teal lines carry assignments. Thick lines are graded. Orange marks road work.")
 	menu:row("StrategicMap","Open regional map",function() ctx.open("Map") end)
-	menu:row("Market",ctx.world.kingston:GetAttribute("Expanded") and "Kingston now accepts grain  →  Routes"
-		or "Grow Kingston to open grain demand  →  Routes",function() ctx.open("Routes","grain_to_kingston") end)
-	for _,id in {"rivercross","kingston"} do
-		menu:row("Travel_"..id,"Travel from HQ to " .. ctx.region.nodes[id].name,function() ctx.open("Travel",id) end)
+	if ctx.discovery("grain_to_kingston") > 0 then
+		menu:row("Market",ctx.world.kingston:GetAttribute("Expanded") and "Kingston now accepts grain  →  Routes"
+			or "Grow Kingston to open grain demand  →  Routes",function() ctx.open("Routes","grain_to_kingston") end)
 	end
+	local locked = 0
+	for _,id in {"rivercross","kingston"} do
+		if ctx.travelAllowed(id) then
+			menu:row("Travel_"..id,"Travel from HQ to " .. ctx.region.nodes[id].name,function() ctx.open("Travel",id) end)
+		else
+			locked += 1
+			if ctx.discovery(id) > 0 then
+				menu:row("TravelLocked_"..id,"Explore " .. ctx.region.nodes[id].name .. " to unlock fast travel")
+			end
+		end
+	end
+	if locked > 0 then menu:row("TravelHint","Visit towns in person to unlock their fast travel from HQ.") end
 	for _,cart in ctx.carts() do
 		local route = ctx.routes[cart:GetAttribute("RouteId")]
+		local service = if not route then "Unassigned"
+			elseif ctx.discovery(route.id) > 0 then route.cargo .. " → " .. ctx.region.nodes[route.to].name
+			else "Assigned"
 		menu:row("Visit_"..cart.Name,("%d   •   %s   •   %s\n%s"):format(cart:GetAttribute("Number"),cart:GetAttribute("Callsign"),
-			cart:GetAttribute("Status"),route and route.cargo .. " → " .. ctx.region.nodes[route.to].name or "Unassigned"),
+			cart:GetAttribute("Status"),service),
 			function() ctx.open("Vehicles",cart.Name) end)
 	end
 	menu:row("RenameHQ","Rename company",function() ctx.open("Rename","company") end)

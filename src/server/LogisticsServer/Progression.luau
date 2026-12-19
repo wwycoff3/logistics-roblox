@@ -1,3 +1,4 @@
+local Rules = require(game.ReplicatedStorage.LogisticsShared.TechnologyRules)
 local Progression = {}
 Progression.__index = Progression
 
@@ -49,15 +50,21 @@ function Progression:record(id, quantity)
 	self:publish()
 end
 
+function Progression:horseRequirements()
+	local company = self.company
+	return Rules.horse(self.tuning,function(kind)
+		if kind=="Services" then return company.economy.service and 1 or 0 end
+		if kind=="DeliveredUnits" then return self.total end
+		return math.max(0,company.credits-company.economy.reserved-company.economy.advance)
+	end)
+end
+
 function Progression:unlockHorse()
 	local company, spec = self.company, self.tuning.horseTechnology
 	if company.horse then return "Horse Wagon is already unlocked." end
-	local services = company.economy.service and 1 or 0
-	if services < spec.services or self.total < spec.deliveries then
-		return ("Horse Wagon requires %d established service and %d delivered units."):format(spec.services, spec.deliveries)
-	end
-	if not company.economy:canInvest(spec.price) then
-		return "Not enough available credits to unlock Horse Wagon."
+	local rows, eligible = self:horseRequirements()
+	if not eligible then
+		for _,row in rows do if not row.met then return row.text end end
 	end
 	company.horse = true
 	company.economy:invest(spec.price, "Research")

@@ -3,6 +3,7 @@ local Panels = {}
 
 local function title(ctx, route)
 	if not route then return "Unassigned" end
+	if ctx.discovery(route.id) == 0 then return "Assigned" end
 	local nodes = ctx.region.nodes
 	return route.cargo .. " • " .. nodes[route.from].name .. " → " .. nodes[route.to].name
 		.. (route.viaDepot and " via depot" or "")
@@ -118,6 +119,10 @@ end
 local function corridors(ctx,route)
 	local lines = {}
 	for _,id in route.links do
+		if ctx.discovery(id) == 0 then
+			table.insert(lines, "Undiscovered road")
+			continue
+		end
 		local road = ctx.world[id]
 		local count,limit = road:GetAttribute("Assigned") or 0,Roads.capacity(ctx.tuning,road)
 		local quality = road:GetAttribute("State") == "Building" and "grading" or road:GetAttribute("Quality")
@@ -143,9 +148,13 @@ local function routeDetail(menu,ctx,route,cart)
 		end
 	end
 	for _,id in route.links do
-		menu:row("Road_"..id,"Map   →   " .. ctx.region.links[id].name,function() ctx.open("Map",id) end)
+		if ctx.discovery(id) > 0 then
+			menu:row("Road_"..id,"Map   →   " .. ctx.region.links[id].name,function() ctx.open("Map",id) end)
+		end
 	end
-	menu:row("Destination","Map   →   " .. ctx.region.nodes[route.to].name,function() ctx.open("Map",route.to) end)
+	if ctx.discovery(route.to) > 0 then
+		menu:row("Destination","Map   →   " .. ctx.region.nodes[route.to].name,function() ctx.open("Map",route.to) end)
+	end
 end
 
 function Panels.Routes(menu,ctx)
@@ -167,7 +176,8 @@ function Panels.Routes(menu,ctx)
 		menu.selected = carts[table.find(carts,selected) % #carts + 1]
 		menu:refresh()
 	end,"selected")
-	routeDetail(menu,ctx,ctx.routes[menu.route],selected)
+	local route = ctx.routes[menu.route]
+	if route and ctx.discovery(route.id) > 0 then routeDetail(menu,ctx,route,selected) end
 	if selected:GetAttribute("RouteId") and not selected:GetAttribute("Removing") then
 		local paused = selected:GetAttribute("PauseRequested")
 		menu:row("Pause",paused and "Resume current assignment" or "Pause at pickup",function() ctx.send("Pause",selected.Name,not paused) end)
@@ -190,6 +200,7 @@ function Panels.Routes(menu,ctx)
 	local durationByRoute = {}
 	local active = 0
 	for _,route in ctx.region.freight do
+		if ctx.discovery(route.id) == 0 then continue end
 		local names,capacity = {},0
 		for _,cart in carts do
 			if cart:GetAttribute("RouteId") ~= route.id then continue end
@@ -215,7 +226,12 @@ function Panels.Routes(menu,ctx)
 	end
 	if active == 0 then menu:row("Empty","Assign a vehicle to start hauling. Grain repeats automatically after the contract.") end
 	menu:heading("Opportunities","MARKET OPPORTUNITIES   •   Select a route")
+	local hidden = 0
 	for _,route in ctx.region.freight do
+		if ctx.discovery(route.id) == 0 then
+			hidden += 1
+			continue
+		end
 		local supply, demand = ctx.freight[route.from][route.cargo],ctx.freight[route.to][route.cargo]
 		local _,seconds,_,net = estimate(ctx,route,ctx.tuning.vehicles[selected:GetAttribute("VehicleType")])
 		local locked = route.requiresGrowth and not ctx.world[route.requiresGrowth]:GetAttribute("Expanded")
@@ -224,6 +240,9 @@ function Panels.Routes(menu,ctx)
 				demand:GetAttribute("Available"),demand:GetAttribute("UnitsPerMinute"),math.round(seconds),net)
 		menu:row(route.id,title(ctx,route) .. "\n" .. text .. "\n" .. corridors(ctx,route),function() choose(route.id) end,
 			menu.route == route.id and "selected" or nil)
+	end
+	if hidden > 0 then
+		menu:row("DiscoveryHint",("%d opportunities still undiscovered. Explore or ask local contacts for leads."):format(hidden))
 	end
 end
 

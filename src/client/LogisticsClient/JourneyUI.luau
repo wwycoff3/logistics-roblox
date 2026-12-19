@@ -1,0 +1,92 @@
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShared")
+local Config = require(shared:WaitForChild("JourneyConfig"))
+
+local JourneyUI = {}
+local categories = {"Primary", "Commercial", "Discovery", "Optional", "Personal"}
+local destinations = {
+	Dispatch = "Open dispatch",
+	Routes = "View routes",
+	Map = "Open map",
+	Vehicles = "View vehicles",
+	Technology = "View technology",
+}
+
+function JourneyUI.progress(ctx, id)
+	local journey = ctx.player:FindFirstChild("Journey")
+	return journey and journey:GetAttribute(id)
+end
+
+local function complete(ctx, milestone)
+	return JourneyUI.progress(ctx, "M_" .. milestone.id) == true
+end
+
+local function nextPrimary(ctx)
+	for _, milestone in Config.milestones do
+		if milestone.category == "Primary" and not complete(ctx, milestone) then
+			return milestone
+		end
+	end
+end
+
+local function contractProgress(ctx)
+	local contract = ctx.freight:FindFirstChild("Contract")
+	if contract then
+		return ("Grain to Rivercross: %d/%d units"):format(
+			contract:GetAttribute("Delivered") or 0, contract:GetAttribute("Required") or 0)
+	end
+end
+
+function JourneyUI.bind(ctx, objective)
+	objective.Activated:Connect(function() ctx.open("Objectives") end)
+	return function()
+		local milestone = nextPrimary(ctx)
+		local status = ctx.player:GetAttribute("CompanyStatus")
+		local action = ctx.player:GetAttribute("CanRecover") and "Request an operating advance"
+			or milestone and (milestone.id == "service" and contractProgress(ctx) or milestone.name)
+		local label = status or (action and "Objectives\n" .. action) or "Objectives"
+		if objective.Text ~= label then objective.Text = label end
+		objective.Visible = ctx.page == nil
+	end
+end
+
+function JourneyUI.objectives(menu, ctx)
+	local primary = nextPrimary(ctx)
+	if ctx.player:GetAttribute("CanRecover") then
+		menu:row("ObjectiveAdvance", "Request an operating advance", function() ctx.open("Finances") end)
+	end
+	for _, category in categories do
+		menu:heading("ObjectiveCategory_" .. category, category)
+		for _, milestone in Config.milestones do
+			if milestone.category ~= category then continue end
+			local done = complete(ctx, milestone)
+			local prefix = done and "Complete: " or milestone == primary and "Next: " or ""
+			local text = prefix .. milestone.name
+			if not done then
+				local requirement = milestone.id == "contract" and contractProgress(ctx) or milestone.requirement
+				text ..= "\n" .. requirement
+			end
+			menu:row("Objective_" .. milestone.id, text, nil, milestone == primary and "selected" or nil)
+			if not done then
+				menu:row("ObjectiveLink_" .. milestone.id, destinations[milestone.page], function()
+					ctx.open(milestone.page, milestone.target)
+				end)
+			end
+		end
+	end
+end
+
+function JourneyUI.npc(menu, ctx, id)
+	local npc = Config.npcs[id]
+	if not npc then return end
+	menu.title.Text = npc.name
+	local site = ctx.region.nodes[npc.site]
+	menu:heading("NPCRole", site and (npc.role .. " · " .. site.name) or npc.role)
+	menu:row("NPCDialogue", npc.dialogue)
+	for _, choice in npc.choices do
+		menu:row("NPCChoice_" .. id .. "_" .. choice.id, choice.label, function()
+			ctx.send("NPCChoice", id, choice.id)
+		end)
+	end
+end
+
+return JourneyUI

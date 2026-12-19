@@ -2,7 +2,9 @@
 
 ## Current checkpoint
 
-E.3 implementation is in the working tree over E.2 commit `bbdd6c8`. The private Studio edit session contains E.3. Human acceptance and physical mobile retesting are pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
+E.4 builds on E.3 commit `5371b12`. The E.3 baseline passed 29/29 tests again in private Studio with in-memory saves. E.3 human acceptance and physical mobile retesting remain pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
+
+The E.4 server foundations and six new cases passed 35/35 in the first regression run. Client integration and final verification are in progress. Resume by syncing the E.4 source and `CheckpointE4_Test` to private Studio, running the full suite, and checking map, objectives, dialogue and travel in Play with cloud saves disabled.
 
 ## Development workflow
 

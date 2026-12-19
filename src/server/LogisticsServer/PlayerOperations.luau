@@ -104,6 +104,7 @@ end
 function Ops:travel(company, target)
 	if not self:atHeadquarters(company.player) then return "Use the dispatch map inside headquarters." end
 	if target == "rivercross" or target == "kingston" then
+		if not company.journey:travelAllowed(target) then return "Visit this town on foot to unlock travel." end
 		if teleport(company.player, self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)) then
 			company.excursion = true
 			company.player:SetAttribute("ReturnAvailable", true)
