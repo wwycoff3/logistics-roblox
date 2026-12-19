@@ -21,7 +21,7 @@ return {
 		}, bridgeSegment = 3},
 		east = {from = "kingston", to = "mine", via = {point(310, 10)}},
 		grain = {from = "farm", to = "rivercross", via = {point(-242, -20)},
-			alternate = {point(-185, 5)}, planned = true},
+			alternate = {point(-267, 61), point(-321, 27), point(-307, -48), point(-232, -80)}, planned = true},
 	},
 	freight = {
 		{id = "grain_shortcut", cargo = "Grain", from = "farm", to = "rivercross", links = {"grain"}},

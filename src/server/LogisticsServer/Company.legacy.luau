@@ -31,16 +31,17 @@ delivery.Name = "FreightDelivered"
 local milestone = Instance.new("RemoteEvent")
 milestone.Name = "CompanyMilestone"
 
-local function sectionsFor(id)
+local function sectionsFor(id, alignment)
+	world[id]:SetAttribute("Alignment", alignment)
 	local points = fleet:path(region.links[id].from, {id})
 	-- The routing path rides just above the surface. Construction uses the ground alignment.
 	for i, point in points do points[i] = point - Vector3.yAxis * 0.2 end
 	return points, landscape.beginRoad(world[id], points)
 end
 
-local function beginProject(company, id, now, remaining, savedSeconds)
+local function beginProject(company, id, alignment, now, remaining, savedSeconds)
 	local road = world[id]
-	local points, sections = sectionsFor(id)
+	local points, sections = sectionsFor(id, alignment)
 	local paved = math.floor(math.clamp(1 - remaining / tuning.roadBuildSeconds, 0, 1) * #sections)
 	for i = 1, paved do landscape.finishSection(sections[i]) end
 	local direction = (points[3] - points[2]).Unit
@@ -90,24 +91,27 @@ end
 
 local function restoreRoads(company, roads, now)
 	for id, saved in roads do
-		if saved == true or saved.remaining == 0 then
-			local _, sections = sectionsFor(id)
+		local alignment = type(saved) == "table" and saved.alignment or "direct"
+		if saved == true or saved.open or saved.remaining == 0 then
+			local _, sections = sectionsFor(id, alignment)
 			for _, section in sections do landscape.finishSection(section) end
 			world[id]:SetAttribute("State", "Open")
 		else
-			beginProject(company, id, now, saved.remaining, saved.saved)
+			beginProject(company, id, alignment, now, saved.remaining, saved.saved)
 		end
 	end
 end
 
-local function commission(company, id, now)
+local function commission(company, id, alignment, now)
 	local link = region.links[id]
 	if not link or not link.planned then return "Select an available road corridor." end
 	if world[id]:GetAttribute("State") ~= "Available" then return "This road has already been commissioned." end
-	if not company.economy:canInvest(tuning.roadCost) then return "Not enough available credits to commission this road." end
-	beginProject(company, id, now, tuning.roadBuildSeconds, 0)
-	company.economy:invest(tuning.roadCost)
-	return "Road construction commissioned."
+	local option = tuning.roadAlignments[alignment]
+	if not option or (alignment == "western" and not link.alternate) then return "Select a valid alignment." end
+	if not company.economy:canInvest(option.cost) then return "Not enough available credits to commission this road." end
+	beginProject(company, id, alignment, now, tuning.roadBuildSeconds, 0)
+	company.economy:invest(option.cost)
+	return option.name .. " road commissioned."
 end
 
 local function resetWorld()
@@ -212,8 +216,8 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 	company.nextRequest = now + 0.2
 
 	local message
-	if action == "Commission" and type(target) == "string" and value == nil then
-		message = commission(company, target, now)
+	if action == "Commission" and type(target) == "string" and (value == nil or type(value) == "string") then
+		message = commission(company, target, value or "direct", now)
 	elseif action == "BuyCart" and target == nil and value == nil then
 		message = buyVehicle(company, "ox")
 	elseif action == "BuyWagon" and target == nil and value == nil then

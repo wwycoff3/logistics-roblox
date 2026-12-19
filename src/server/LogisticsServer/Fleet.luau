@@ -114,11 +114,12 @@ function Fleet:path(from, ids)
 	local node = from
 	for _, id in ids do
 		local link = self.region.links[id]
+		local via = if self.world[id]:GetAttribute("Alignment") == "western" then link.alternate else link.via
 		if link.from == node then
-			for _, point in link.via do table.insert(points, point) end
+			for _, point in via do table.insert(points, point) end
 			node = link.to
 		else
-			for i = #link.via, 1, -1 do table.insert(points, link.via[i]) end
+			for i = #via, 1, -1 do table.insert(points, via[i]) end
 			node = link.from
 		end
 		table.insert(points, nodes[node].pos)

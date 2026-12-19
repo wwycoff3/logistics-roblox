@@ -46,7 +46,11 @@ function Data.valid(data, ownerId, region, tuning, config)
 	end
 	for id, road in data.roads do
 		if not region.links[id] or not region.links[id].planned then return false end
-		if road ~= true and (type(road) ~= "table" or not number(road.remaining) or not number(road.saved)) then return false end
+		if road == true then continue end
+		if type(road) ~= "table" then return false end
+		local alignment = road.alignment or "direct"
+		if not tuning.roadAlignments[alignment] or (alignment == "western" and not region.links[id].alternate) then return false end
+		if road.open ~= true and (road.open ~= nil or not number(road.remaining) or not number(road.saved)) then return false end
 	end
 	for id, count in data.deliveredByTown do
 		if not config.demand[id] or not integer(count) then return false end
@@ -62,7 +66,10 @@ function Data.valid(data, ownerId, region, tuning, config)
 		local route = routes[id]
 		if not route then return false end
 		for _, link in route.links do
-			if region.links[link].planned and data.roads[link] ~= true then return false end
+			local road = data.roads[link]
+			if region.links[link].planned and road ~= true and not (type(road) == "table" and road.open == true) then
+				return false
+			end
 		end
 		return true
 	end
@@ -96,10 +103,13 @@ function Data.capture(company, projects, world, region, now, fleet)
 		deliveredByTown = table.clone(company.deliveredByTown), grownTowns = table.clone(company.grownTowns),
 	}
 	for id, link in region.links do
-		if link.planned and world[id]:GetAttribute("State") == "Open" then data.roads[id] = true end
+		if link.planned and world[id]:GetAttribute("State") == "Open" then
+			data.roads[id] = {open = true, alignment = world[id]:GetAttribute("Alignment")}
+		end
 	end
 	for id, project in projects do
-		data.roads[id] = {remaining = math.max(0, project.finish - now), saved = project.saved}
+		data.roads[id] = {remaining = math.max(0, project.finish - now), saved = project.saved,
+			alignment = project.road:GetAttribute("Alignment")}
 	end
 	return data
 end

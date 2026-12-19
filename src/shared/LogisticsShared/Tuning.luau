@@ -1,5 +1,8 @@
 return table.freeze({
-	roadCost = 100,
+	roadAlignments = table.freeze({
+		direct = table.freeze({name = "Direct", cost = 100}),
+		western = table.freeze({name = "Western", cost = 65}),
+	}),
 	roadBuildSeconds = 30,
 	assistSeconds = 5,
 	assistCooldown = 2,

@@ -64,31 +64,37 @@ end
 
 local hud = widget("Company","",448,50,UDim2.new(0.5,0,0,27))
 hud.TextWrapped = true
-local objective = widget("Objective","",448,36,UDim2.new(0.5,0,0,72))
+local objective = widget("Objective","",448,40,UDim2.new(0.5,0,0,75),true)
 objective.TextWrapped = true
 objective.TextSize = 13
 local function balance(key)
 	return player:GetAttribute(key) or 0
 end
+local objectiveAction
 
 local function refresh()
 	hud.Text = string.format("%d credits   |   %s\nRevenue %d  ·  Expenses %d  ·  Est. op. profit %d",
 		balance("Treasury"), player:GetAttribute("Era") or "Ox Cart",
 		balance("GrossRevenue"), balance("OperatingExpenses"), balance("EstimatedOperatingProfit"))
 	local status = player:GetAttribute("CompanyStatus")
+	objectiveAction = nil
 	if status then
 		objective.Text = status
 	elseif player:GetAttribute("CanRecover") then
-		objective.Text = "Open Fleet to request a dispatch advance"
+		objective.Text = "Request a dispatch advance in Fleet"
+		objectiveAction = "fleet"
 	elseif contract:GetAttribute("Complete") then
 		local delivered = balance("DeliveredUnits")
 		local tech = tuning.horseTechnology
 		if player:GetAttribute("HorseUnlocked") then
-			objective.Text = "Horse Wagon unlocked · Shop in Fleet or develop a town"
+			objective.Text = "Horse Wagon unlocked · View Fleet"
+			objectiveAction = "fleet"
 		elseif delivered >= tech.deliveries then
 			objective.Text = "Open Fleet → Technology to review Horse Wagon"
+			objectiveAction = "fleet"
 		else
-			objective.Text = ("Horse Wagon research · %d/%d units delivered"):format(delivered, tech.deliveries)
+			objective.Text = ("Grain service established · Horse Wagon %d/%d units"):format(delivered, tech.deliveries)
+			objectiveAction = "fleet"
 		end
 	else
 		local started = false
@@ -99,16 +105,28 @@ local function refresh()
 				break
 			end
 		end
-		objective.Text = started and ("First contract · Deliver grain %d/%d"):format(
-			contract:GetAttribute("Delivered"), contract:GetAttribute("Required"))
-			or "Open Fleet and assign a cart to deliver grain"
+		if started then
+			objective.Text = ("Deliver grain to Rivercross · %d/%d"):format(
+				contract:GetAttribute("Delivered"), contract:GetAttribute("Required"))
+		elseif world.grain:GetAttribute("State") == "Available" then
+			objective.Text = "Preview your first road · Or haul grain via depot in Fleet"
+			objectiveAction = "road"
+		else
+			objective.Text = world.grain:GetAttribute("State") == "Building"
+				and "Road building · Haul grain via depot in Fleet"
+				or "Road open · Assign a cart to grain in Fleet"
+			objectiveAction = "fleet"
+		end
 	end
+	objective.BackgroundColor3 = objectiveAction and teal or ink
+	objective.AutoButtonColor = objectiveAction ~= nil
 end
 for _,key in {"Treasury","Era","GrossRevenue","OperatingExpenses","EstimatedOperatingProfit","CanRecover",
 	"CompanyStatus","DeliveredUnits","HorseUnlocked"} do
 	player:GetAttributeChangedSignal(key):Connect(refresh)
 end
 contract.AttributeChanged:Connect(refresh)
+world.grain:GetAttributeChangedSignal("State"):Connect(refresh)
 local function watchCart(cart)
 	cart:GetAttributeChangedSignal("RouteId"):Connect(refresh)
 	cart:GetAttributeChangedSignal("PauseRequested"):Connect(refresh)
@@ -125,6 +143,15 @@ detail.TextSize = 13
 local help = widget("Controls","WASD  Pan   /   Wheel  Zoom",258,34,UDim2.new(0.5,0,1,-33))
 local commission = widget("Commission","Commission road",164,44,UDim2.new(0.5,0,1,-143),true)
 commission.Visible = false
+local alignmentButtons = {
+	direct = widget("DirectAlignment", "", 126, 44, UDim2.new(0.5,-66,1,-191),true),
+	western = widget("WesternAlignment", "", 126, 44, UDim2.new(0.5,66,1,-191),true),
+}
+for id, button in alignmentButtons do
+	local spec = tuning.roadAlignments[id]
+	button.Text = ("%s · %d cr"):format(spec.name, spec.cost)
+	button.Visible = false
+end
 local feedback = widget("CompanyMessage","",380,36,UDim2.new(0.5,0,0,112))
 feedback.TextWrapped = true
 feedback.Visible = false
@@ -148,10 +175,13 @@ local function refreshFleetToggle()
 end
 player:GetAttributeChangedSignal("FleetCount"):Connect(refreshFleetToggle)
 refreshFleetToggle()
-fleetToggle.Activated:Connect(function()
-	fleetPanel.Visible = not fleetPanel.Visible
+local function showFleet(visible)
+	fleetPanel.Visible = visible
 	refreshFleetToggle()
 	refreshFleet()
+end
+fleetToggle.Activated:Connect(function()
+	showFleet(not fleetPanel.Visible)
 end)
 local feedbackUntil = 0
 local toastUntil = 0
@@ -184,6 +214,7 @@ delivery.OnClientEvent:Connect(function(quantity, cargo, payment, reward, repaid
 end)
 local markers = {}
 local selected
+local alignment = "direct"
 local strategic = false
 local center = Vector3.new(0,10,0)
 local height = 500
@@ -201,17 +232,18 @@ local previous
 local keys = Enum.KeyCode
 local preview = Instance.new("Folder")
 preview.Name = "RoadPreview"
-local previewId
+local previewKey
 
 local function showPreview(id)
-	if previewId == id then return end
-	previewId = id
+	local key = id and id .. alignment
+	if previewKey == key then return end
+	previewKey = key
 	preview:ClearAllChildren()
 	preview.Parent = id and workspace or nil
 	if not id then return end
 
 	local link = region.links[id]
-	local points = table.clone(link.via)
+	local points = table.clone(alignment == "western" and link.alternate or link.via)
 	table.insert(points, region.nodes[link.to].pos)
 	local from = region.nodes[link.from].pos
 	for _, to in points do
@@ -223,7 +255,7 @@ local function showPreview(id)
 		part.CanTouch = false
 		part.CastShadow = false
 		part.Material = Enum.Material.SmoothPlastic
-		part.Color = gold
+		part.Color = alignment == "western" and Color3.fromHex("FFF6DF") or gold
 		part.Transparency = 0.44
 		part.Size = Vector3.new(13, 0.12, (to - from).Magnitude + 1)
 		local midpoint = (from + to) / 2 + Vector3.yAxis * 0.36
@@ -235,23 +267,38 @@ end
 
 local function updateSelection()
 	local id = strategic and selected or nil
-	detail.Visible = strategic and (id ~= nil or not shortView())
+	local visible = strategic and not fleetPanel.Visible
+	detail.Visible = visible and (id ~= nil or not shortView())
 	local link = id and region.links[id]
 	local planned = link and link.planned
 	local state = planned and world[id]:GetAttribute("State")
-	commission.Visible = state == "Available"
-	showPreview(state == "Available" and id or nil)
+	commission.Visible = visible and state == "Available"
+	for key, button in alignmentButtons do
+		button.Visible = commission.Visible and link.alternate ~= nil
+		button.BackgroundColor3 = key == alignment and gold or teal
+		button.TextColor3 = key == alignment and ink or Color3.new(1, 1, 1)
+	end
+	showPreview(commission.Visible and id or nil)
 	if not id then return end
 
 	local markerData = markers[id]
 	if state == "Available" then
-		detail.Text = string.format("%s\nGold alignment  /  %d credits  /  %d seconds",
-			markerData.info, tuning.roadCost, tuning.roadBuildSeconds)
+		local spec = tuning.roadAlignments[alignment]
+		local points = table.clone(alignment == "western" and link.alternate or link.via)
+		table.insert(points, region.nodes[link.to].pos)
+		local distance = 0
+		local from = region.nodes[link.from].pos
+		for _, to in points do distance += (to - from).Magnitude from = to end
+		local roundTrip = distance * 2 / tuning.vehicles.ox.speed + tuning.loadingSeconds + tuning.unloadingSeconds
+		detail.Text = ("%s\n%s · %d studs · ~%ds ox round trip · %ds build"):format(
+			markerData.info, spec.name, math.round(distance), math.round(roundTrip), tuning.roadBuildSeconds)
+		commission.Text = ("Build · %d credits"):format(spec.cost)
 	elseif state == "Building" then
 		local remaining = math.max(0, math.ceil((world[id]:GetAttribute("FinishAt") or 0) - workspace:GetServerTimeNow()))
 		local saved = world[id]:GetAttribute("SavedSeconds") or 0
-		detail.Text = string.format("%s\nBuilding  /  %ds left  /  %ds saved by help",
-			markerData.info, remaining, math.floor(saved + 0.01))
+		local name = tuning.roadAlignments[world[id]:GetAttribute("Alignment") or "direct"].name
+		detail.Text = string.format("%s\n%s · %ds left · %ds saved by help",
+			markerData.info, name, remaining, math.floor(saved + 0.01))
 	elseif not link and freight:FindFirstChild(id) then
 		local title = region.nodes[id].name
 		local site = world[id]
@@ -274,8 +321,15 @@ local function updateSelection()
 end
 
 commission.Activated:Connect(function()
-	if strategic and commission.Visible then send("Commission", selected) end
+	if strategic and commission.Visible then send("Commission", selected, alignment) end
 end)
+for id, button in alignmentButtons do
+	button.Activated:Connect(function()
+		alignment = id
+		updateSelection()
+	end)
+end
+fleetPanel:GetPropertyChangedSignal("Visible"):Connect(updateSelection)
 
 local function marker(id,pos,label,info,route)
 	local item = widget(id,label,route and 76 or 174,route and 30 or 44,UDim2.new(),true)
@@ -285,6 +339,7 @@ local function marker(id,pos,label,info,route)
 	item.Activated:Connect(function()
 		if strategic then
 			selected = id
+			alignment = "direct"
 			updateSelection()
 		end
 	end)
@@ -315,9 +370,9 @@ local function layout()
 	local touch = input.PreferredInput == Enum.PreferredInput.Touch
 	hud.Size = UDim2.fromOffset(math.min(448, usableWidth), 50)
 	hud.TextSize = compact and 13 or 14
-	objective.Size = UDim2.fromOffset(math.min(448, usableWidth), 36)
+	objective.Size = UDim2.fromOffset(math.min(448, usableWidth), 40)
 	detail.Size = UDim2.fromOffset(math.min(482, usableWidth), 58)
-	detail.Visible = strategic and (selected ~= nil or not shortView())
+	detail.Visible = strategic and not fleetPanel.Visible and (selected ~= nil or not shortView())
 	feedback.Size = UDim2.fromOffset(math.min(380, usableWidth), 36)
 	freightToast.Size = UDim2.fromOffset(math.min(380, usableWidth), 56)
 	milestoneToast.Size = UDim2.fromOffset(math.min(380, usableWidth), 52)
@@ -368,7 +423,7 @@ local function setMode(enabled)
 	local camera = workspace.CurrentCamera
 	detail.Visible = enabled
 	if enabled then
-		detail.Text = "Select a road or location\nGold road is buildable  ·  White is the surveyed alternate"
+		detail.Text = "Select a road to compare alignments, or a location to inspect its market"
 		selected = nil
 		previous = {camera.CFrame,camera.Focus,camera.CameraType,guiService.TouchControlsEnabled}
 		center = Vector3.new(0, 10, shortView() and -40 or 0)
@@ -390,6 +445,17 @@ local function setMode(enabled)
 end
 
 setMode(false)
+objective.Activated:Connect(function()
+	if objectiveAction == "fleet" then
+		showFleet(true)
+	elseif objectiveAction == "road" then
+		showFleet(false)
+		if not strategic then setMode(true) end
+		selected = "grain"
+		alignment = "direct"
+		updateSelection()
+	end
+end)
 toggle.Activated:Connect(function() setMode(not strategic) end)
 input.InputBegan:Connect(function(event,used)
 	if not used and event.KeyCode == keys.M then setMode(not strategic) end
