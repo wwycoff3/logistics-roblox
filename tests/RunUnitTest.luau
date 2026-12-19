@@ -24,7 +24,7 @@ function expect.falsy(value)
 end
 function expect.near(actual, expected, tolerance) -- use for floating point results
 	tolerance = tolerance or 1e-6
-	if type(actual) ~= "number" or math.abs(actual - expected) > tolerance then
+	if type(actual) ~= "number" or not (math.abs(actual - expected) <= tolerance) then
 		error(string.format("expected %s within %s of %s", fmt(actual), fmt(tolerance), fmt(expected)), 2)
 	end
 end
@@ -50,7 +50,7 @@ end
 local function runOne(fn, timeout)
 	local done, ok, err = false, false, nil
 	local cpuStart = os.clock()
-	task.spawn(function()
+	local thread = task.spawn(function()
 		ok, err = pcall(fn)
 		done = true
 	end)
@@ -60,6 +60,7 @@ local function runOne(fn, timeout)
 	end
 	local elapsed = waited > 0 and waited or (os.clock() - cpuStart)
 	if not done then
+		task.cancel(thread)
 		return "timeout", elapsed, string.format("exceeded %.1fs", timeout)
 	elseif ok then
 		return "pass", elapsed, nil
@@ -73,7 +74,9 @@ return function(filter, timeout)
 	local totals = { run = 0, passed = 0, failed = 0 }
 	local sessionStart = os.clock()
 
-	for _, module in ipairs(ServerStorage.UnitTest.Cases:GetDescendants()) do
+	local cases = ServerStorage.UnitTest.Cases:GetDescendants()
+	table.sort(cases, function(a, b) return a:GetFullName() < b:GetFullName() end)
+	for _, module in ipairs(cases) do
 		if module:IsA("ModuleScript") and (filter == nil or string.find(module.Name, filter, 1, true)) then
 			local okRequire, caseFn = pcall(require, module)
 			if not okRequire or type(caseFn) ~= "function" then
@@ -99,6 +102,9 @@ return function(filter, timeout)
 				end
 			end
 		end
+	end
+	if totals.run == 0 then
+		error(("No regression cases ran for filter %s. Check ServerStorage.UnitTest.Cases."):format(fmt(filter)), 2)
 	end
 
 	print(string.format("[SUMMARY] %d run, %d passed, %d failed, %.3fs", totals.run, totals.passed, totals.failed, os.clock() - sessionStart))

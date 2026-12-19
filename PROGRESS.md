@@ -1,0 +1,18 @@
+# LOGISTICS progress
+
+## Current checkpoint
+
+E.3 implementation is in the working tree over E.2 commit `bbdd6c8`. The private Studio edit session contains E.3. Human acceptance and physical mobile retesting are pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
+
+## Development workflow
+
+- Added repository instructions, project agent roles, an architecture guide and repeatable test instructions. Workflow files are tracked separately from the preexisting E.3 gameplay work.
+- Reused the E.2/E.3 suite and added four storage and companion cases. The runner now fails on an empty selection and cancels timed-out yielding cases.
+- Studio results with cloud saves disabled were **29 passed, 0 failed**. A delegated QA run on GPT-6 Luna/low independently returned **4 passed, 0 failed** for `PersistenceCompanion`. The empty-filter failure was checked separately.
+- The current session model catalog lists all four requested model IDs and efforts. Codex CLI 0.179.0 loaded the project Sol/medium default and invoked the named `qa` role in a regular read-only session. The project enables the CLI's stable multi-agent feature. Use a regular session for delegation. An ephemeral run failed because its parent rollout was absent.
+
+## Remaining checks
+
+- Run physical desktop and mobile product-owner acceptance for E.3. Use the existing checklist and keep human evidence separate from Studio results.
+- Run live purchase eligibility and request replay, real text filtering, cloud rejoin and reset when those systems change. The detached runner does not automate those entry points.
+- Start the next increment from the instructions in [AGENTS.md](AGENTS.md). Record the commit or dirty paths, targeted checks, and exact resume action here before pausing. Run the [full suite](TESTING.md#unit-and-simulation-tests) before checkpoint handoff.

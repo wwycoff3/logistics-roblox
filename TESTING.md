@@ -1,0 +1,49 @@
+# LOGISTICS testing
+
+## Safe Studio setup
+
+1. Use a local copy or the approved **LOGISTICS – Private Test** place. Check the source revision and sync the [repository layout](README.md#studio-layout). The place needs its SpawnLocation and the Company server script enabled so it can build the vehicle Catalog.
+2. For unit and simulation runs, record the Company Script's `AllowStudioCloudTest` attribute and set it to `false` in Edit before entering Play. Verify `CloudSaves` is false on the test player when a company loads. Use one Studio operator per session.
+3. Start Play and run the suite in the **Server** Command Bar. Stop Play before syncing more files. Restore the original attributes and simulator settings when finished.
+
+For authorized cloud integration only, use an unused non-global test scope and a disposable profile in the private test experience. Verify the universe and scope before Play or reset. Keep the existing Studio/allowlist/confirmation guards intact. See the [developer reset procedure](docs/Checkpoint-E1.md#authorized-developer-reset). Use synthetic data for migration fixtures.
+
+## Unit and simulation tests
+
+These run independently of Codex. All test files are ModuleScripts. In Studio, create `ServerStorage.UnitTest` and its child folder `Cases`. Place `RunUnitTest` and, for E.3, `FleetFixture` directly under `UnitTest`. Put the applicable suites under `Cases`.
+
+| Game source loaded in Studio | Case modules | Expected cases |
+|---|---|---:|
+| E.2 Git baseline | The E.2 revision of `CheckpointE2_Test` with its inline fixture | 14 |
+| E.3 working source | `CheckpointE2_Test`, `CheckpointE3_Test`, `PersistenceCompanion_Test` | 29 |
+
+The companion suite depends on E.3 game modules. Use the E.2 file from the E.2 source revision for a clean E.2 checkout. Keep fixtures outside `Cases`.
+
+```lua
+local run = require(game.ServerStorage.UnitTest.RunUnitTest)
+local totals = run(nil, 20)
+assert(totals.failed == 0, ("%d of %d regression cases failed"):format(totals.failed, totals.run))
+```
+
+For a targeted run, replace `nil` with a module name substring such as `"PersistenceCompanion"`. A filter that runs zero cases raises an error. Read the Studio Output for each case and the totals. The timeout applies to yielding cases. Keep synchronous loops bounded.
+
+| Area | Automated coverage on E.3 |
+|---|---|
+| Company and economy | Starting treasury, reserves, advances, freight and capital accounting, repair and return costs, settlement and reward deduplication |
+| Transportation | Assignment limits, pending redirects and removal, road factors and ETA, driven load-to-delivery cycles, spacing, stopped leaders and paid/free repairs |
+| Progression | Contract, recurring service, technology purchase and timing, growth, market gates and shared demand |
+| Persistence and security | Legacy validation, invalid payload preservation, lease contention and stale writer rejection, purchased alignment and paid returns across restore |
+| Companions | Adoption town migration, owner/range/ID validation, duplicate rejection, stored filtered-name fixture and restore |
+| Weather | Regional transitions and strike cadence |
+
+**Add future cases** by returning a function that registers `t.test("behavior", function() ... end)` cases. Use `t.expect.equal`, `near`, `truthy`, `falsy`, `deepEqual` or `throws`. Reuse FleetFixture, a fresh local storage adapter, seeded randomness and explicit clock values. Cover success and observable rejection or retry behavior. Keep tests detached from live profiles. Run the targeted case and broader suite before handoff.
+
+## Roblox Studio integration tests
+
+Exercise the real server/client entry points when a checkpoint affects them. Check purchase requests, request sequencing and authorization, named interactions and filtering, saved profile rejoin and developer reset confirmation. A module test with a fixture covers a narrower boundary than engine input, filtering or a cloud write. Use the scripted procedures and evidence in the [E.3 validation record](docs/Checkpoint-E3.md#validation-record) and [E.2 validation record](docs/Checkpoint-E2.md#validation-record). Live purchase eligibility/replay, reset and cloud rejoin are integration coverage gaps in the automated runner.
+
+Record the revision or dirty source, place and adapter, command, expected and actual result, pass/fail/blocked/untested status, and relevant logs. Record visual evidence and viewport if applicable. Leave production code and expected results untouched during a QA run.
+
+## Manual and visual playtests
+
+Use [the E.3 manual checklist](docs/Checkpoint-E3.md#manual-desktop-and-mobile-checklist) for pacing, camera, weather, signage, dog animation, physical mobile controls, layout and readability. Record real hardware and orientation or the simulator preset. Report Studio automation, simulated devices and human playtests separately. Keep pending acceptance checks in PROGRESS.md.
