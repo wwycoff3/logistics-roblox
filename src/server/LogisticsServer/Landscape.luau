@@ -205,10 +205,11 @@ function Landscape.workPost(parent, position)
 	return site, post
 end
 
-function Landscape.loadCargo(cartModel, cargo)
+function Landscape.loadCargo(cartModel, cargo, quantity)
 	local load = model(cartModel, "Cargo")
 	load.WorldPivot = cartModel:GetPivot()
-	for i, offset in {-1.25, 1.25} do
+	for i = 1, quantity do
+		local offset = quantity == 1 and 0 or (-1.25 + (i - 1) * 2.5 / (quantity - 1))
 		local size, color, shape = V(2.3, 2.8, 3.3), "FFE6AC", Enum.PartType.Ball
 		if cargo == "Timber" then
 			size, color, shape = V(5.8, 1.8, 1.8), "B37641", Enum.PartType.Cylinder

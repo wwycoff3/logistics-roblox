@@ -6,7 +6,7 @@ return table.freeze({
 	assistRange = 12,
 	maxAssistFraction = 0.5,
 	cartCost = 150,
-	cartSpeed = 20,
+	cartSpeed = 38,
 	loadingSeconds = 2,
 	unloadingSeconds = 2,
 })

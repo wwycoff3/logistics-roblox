@@ -7,12 +7,17 @@ local region = require(shared:WaitForChild("Region"))
 local tuning = require(shared:WaitForChild("Tuning"))
 local landscape = require(script.Parent:WaitForChild("Landscape"))
 local Fleet = require(script.Parent:WaitForChild("Fleet"))
+local Economy = require(script.Parent:WaitForChild("FreightEconomy"))
 
 landscape.generate(region)
 local world = workspace.LogisticsRegion
 local fleet = Fleet.new(region, tuning, world, landscape)
 local companies = {}
 local projects = {}
+local request = Instance.new("RemoteEvent")
+request.Name = "CompanyRequest"
+local delivery = Instance.new("RemoteEvent")
+delivery.Name = "FreightDelivered"
 
 local function initialize(player)
 	if companies[player] then return end
@@ -25,26 +30,24 @@ local function initialize(player)
 		fleet = {},
 		cartsById = {},
 		nextRequest = 0,
+		lastRequestId = 0,
 	}
 	companies[player] = company
+	company.economy = Economy.new(company, player, workspace:GetServerTimeNow(), function(quantity, cargo, payment, reward, repaid)
+		delivery:FireClient(player, quantity, cargo, payment, reward, repaid)
+	end)
 	fleet:initialize(company, player)
 	player:SetAttribute("CompanyId", company.id)
-	player:SetAttribute("Treasury", company.credits)
 	player:SetAttribute("Era", start.era)
 	player:SetAttribute("FleetCount", #company.fleet)
 end
 
-local function spend(player, company, cost)
-	company.credits -= cost
-	player:SetAttribute("Treasury", company.credits)
-end
-
-local function commission(player, company, id, now)
+local function commission(company, id, now)
 	local link = region.links[id]
 	if not link or not link.planned then return "Select an available road corridor." end
 	local road = world[id]
 	if road:GetAttribute("State") ~= "Available" then return "This road has already been commissioned." end
-	if company.credits < tuning.roadCost then return "Not enough credits to commission this road." end
+	if not company.economy:canInvest(tuning.roadCost) then return "Not enough available credits to commission this road." end
 
 	local points = fleet:path(link.from, {id})
 	-- The routing path rides just above the surface. Construction uses the ground alignment.
@@ -68,7 +71,7 @@ local function commission(player, company, id, now)
 	road:SetAttribute("FinishAt", project.finish)
 	road:SetAttribute("SavedSeconds", 0)
 	road:SetAttribute("State", "Building")
-	spend(player, company, tuning.roadCost)
+	company.economy:invest(tuning.roadCost)
 
 	prompt.Triggered:Connect(function(worker)
 		local workerCompany = companies[worker]
@@ -96,29 +99,34 @@ local function commission(player, company, id, now)
 	return "Road construction commissioned."
 end
 
-local request = Instance.new("RemoteEvent")
-request.Name = "CompanyRequest"
-request.OnServerEvent:Connect(function(player, action, target, routeId)
+request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 	local company = companies[player]
 	if not company or company.ownerId ~= player.UserId then return end
+	if type(requestId) ~= "number" or requestId % 1 ~= 0 or requestId > 2^53 - 1
+		or requestId <= company.lastRequestId then return end
+	company.lastRequestId = requestId
 	local now = workspace:GetServerTimeNow()
 	if now < company.nextRequest then return end
 	company.nextRequest = now + 0.2
 
 	local message
-	if action == "Commission" and type(target) == "string" then
-		message = commission(player, company, target, now)
-	elseif action == "BuyCart" then
-		if company.credits < tuning.cartCost then
-			message = "Not enough credits to buy an ox cart."
+	if action == "Commission" and type(target) == "string" and value == nil then
+		message = commission(company, target, now)
+	elseif action == "BuyCart" and target == nil and value == nil then
+		if not company.economy:canInvest(tuning.cartCost) then
+			message = "Not enough available credits to buy an ox cart."
 		else
 			fleet:addCart(company)
-			spend(player, company, tuning.cartCost)
+			company.economy:invest(tuning.cartCost)
 			player:SetAttribute("FleetCount", #company.fleet)
 			message = "Ox cart purchased."
 		end
-	elseif action == "Assign" and type(target) == "string" and type(routeId) == "string" then
-		message = fleet:assign(company, target, routeId, now)
+	elseif action == "Assign" and type(target) == "string" and type(value) == "string" then
+		message = fleet:assign(company, target, value, now)
+	elseif action == "Pause" and type(target) == "string" and type(value) == "boolean" then
+		message = fleet:pause(company, target, value, now)
+	elseif action == "Recover" and target == nil and value == nil then
+		message = company.economy:recover()
 	else
 		message = "Invalid company request."
 	end
@@ -135,6 +143,7 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 for _, player in Players:GetPlayers() do initialize(player) end
 request.Parent = shared
+delivery.Parent = shared
 
 local elapsed = 0
 RunService.Heartbeat:Connect(function(dt)
@@ -155,6 +164,7 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 	for _, company in companies do
+		company.economy:update(now)
 		for _, cart in company.fleet do fleet:step(cart, now, elapsed) end
 	end
 	elapsed = 0

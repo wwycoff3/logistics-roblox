@@ -1,4 +1,5 @@
 local Players = game:GetService("Players")
+local guiService = game:GetService("GuiService")
 local input = game:GetService("UserInputService")
 local actions = game:GetService("ContextActionService")
 local run = game:GetService("RunService")
@@ -7,6 +8,9 @@ local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShare
 local region = require(shared:WaitForChild("Region"))
 local tuning = require(shared:WaitForChild("Tuning"))
 local request = shared:WaitForChild("CompanyRequest")
+local delivery = shared:WaitForChild("FreightDelivered")
+local freight = player:WaitForChild("Freight")
+local contract = freight:WaitForChild("Contract")
 local world = workspace:WaitForChild("LogisticsRegion")
 for id in region.links do world:WaitForChild(id) end
 local gui = Instance.new("ScreenGui")
@@ -34,45 +38,124 @@ local function widget(name, label, width, height, position, button)
 	return item
 end
 
-local hud = widget("Company","",360,40,UDim2.new(0.5,0,0,27))
-local function refresh()
-	hud.Text = string.format("%s credits    |    Era  %s    |    Fleet  %s",
-		player:GetAttribute("Treasury") or "...",player:GetAttribute("Era") or "...",
-		player:GetAttribute("FleetCount") or "...")
+local sequence = 0
+local function send(action, target, value)
+	sequence += 1
+	request:FireServer(action, target, value, sequence)
 end
-for _,key in {"Treasury","Era","FleetCount"} do
+
+local hud = widget("Company","",448,50,UDim2.new(0.5,0,0,27))
+hud.TextWrapped = true
+local objective = widget("Objective","",448,36,UDim2.new(0.5,0,0,72))
+objective.TextWrapped = true
+objective.TextSize = 13
+local function balance(key)
+	return player:GetAttribute(key) or 0
+end
+
+local function refresh()
+	hud.Text = string.format("%d credits   |   %s\nRevenue %d  ·  Expenses %d  ·  Est. op. profit %d",
+		balance("Treasury"), player:GetAttribute("Era") or "Ox Cart",
+		balance("GrossRevenue"), balance("OperatingExpenses"), balance("EstimatedOperatingProfit"))
+	if player:GetAttribute("CanRecover") then
+		objective.Text = "Open Fleet to request a dispatch advance"
+	elseif contract:GetAttribute("Complete") then
+		objective.Text = "Grain service established · Explore or open another route"
+	else
+		local started = false
+		for _, cart in player.Fleet:GetChildren() do
+			local routeId = cart:GetAttribute("RouteId")
+			if (routeId == "grain_via_depot" or routeId == "grain_shortcut") and not cart:GetAttribute("PauseRequested") then
+				started = true
+				break
+			end
+		end
+		objective.Text = started and ("First contract · Deliver grain %d/%d"):format(
+			contract:GetAttribute("Delivered"), contract:GetAttribute("Required"))
+			or "Open Fleet and assign a cart to deliver grain"
+	end
+end
+for _,key in {"Treasury","Era","GrossRevenue","OperatingExpenses","EstimatedOperatingProfit","CanRecover"} do
 	player:GetAttributeChangedSignal(key):Connect(refresh)
 end
+contract.AttributeChanged:Connect(refresh)
+local fleet = player:WaitForChild("Fleet")
+local function watchCart(cart)
+	cart:GetAttributeChangedSignal("RouteId"):Connect(refresh)
+	cart:GetAttributeChangedSignal("PauseRequested"):Connect(refresh)
+	refresh()
+end
+fleet.ChildAdded:Connect(watchCart)
+for _, cart in fleet:GetChildren() do watchCart(cart) end
 refresh()
 
-local toggle = widget("Mode","Map  [M]",124,42,UDim2.new(1,-76,1,-34),true)
-local detail = widget("Selection","",482,48,UDim2.new(0.5,0,1,-82))
+local toggle = widget("Mode","Map  [M]",110,44,UDim2.new(1,-66,1,-34),true)
+local detail = widget("Selection","",482,58,UDim2.new(0.5,0,1,-87))
 detail.TextWrapped = true
-local help = widget("Controls","WASD   Pan     /     Wheel   Zoom     /     Click a marker",408,34,UDim2.new(0.5,0,1,-33))
-local commission = widget("Commission","Commission road",164,36,UDim2.new(0.5,0,1,-132),true)
+detail.TextSize = 13
+local help = widget("Controls","WASD  Pan   /   Wheel  Zoom",258,34,UDim2.new(0.5,0,1,-33))
+local commission = widget("Commission","Commission road",164,44,UDim2.new(0.5,0,1,-143),true)
 commission.Visible = false
-local feedback = widget("CompanyMessage","",380,36,UDim2.new(0.5,0,0,73))
+local feedback = widget("CompanyMessage","",380,36,UDim2.new(0.5,0,0,112))
 feedback.TextWrapped = true
 feedback.Visible = false
-local fleetToggle = widget("FleetToggle","Fleet",108,38,UDim2.new(1,-68,0,27),true)
-local fleetPanel = require(script.Parent:WaitForChild("FleetPanel")).mount(
-	gui, player, region, tuning, request, world, {ink = ink, teal = teal, gold = gold}
+feedback.ZIndex = 11
+local freightToast = widget("FreightToast","",380,48,UDim2.new(0.5,0,0,153))
+freightToast.TextWrapped = true
+freightToast.Visible = false
+freightToast.ZIndex = 11
+local fleetToggle = widget("FleetToggle","Fleet",108,44,UDim2.new(1,-66,0,27),true)
+local fleetPanel, refreshFleet = require(script.Parent:WaitForChild("FleetPanel")).mount(
+	gui, player, region, tuning, send, world, freight, {ink = ink, teal = teal, gold = gold}
 )
+local function refreshFleetToggle()
+	fleetToggle.Text = fleetPanel.Visible and "Close fleet" or ("Fleet (%d)"):format(balance("FleetCount"))
+end
+player:GetAttributeChangedSignal("FleetCount"):Connect(refreshFleetToggle)
+refreshFleetToggle()
 fleetToggle.Activated:Connect(function()
 	fleetPanel.Visible = not fleetPanel.Visible
-	fleetToggle.Text = fleetPanel.Visible and "Close fleet" or "Fleet"
+	refreshFleetToggle()
+	refreshFleet()
 end)
 local feedbackUntil = 0
+local toastUntil = 0
+local celebrationUntil = 0
 request.OnClientEvent:Connect(function(message)
 	feedback.Text = message
 	feedback.Visible = true
 	feedbackUntil = time() + 4
+end)
+delivery.OnClientEvent:Connect(function(quantity, cargo, payment, reward, repaid)
+	if not reward and time() < celebrationUntil then return end
+	local text = string.format("%d %s delivered  ·  +%d credits", quantity, string.lower(cargo), payment)
+	if repaid > 0 then text ..= string.format("\nDispatch advance repaid: %d", repaid) end
+	if reward then
+		text ..= string.format("\nContract complete  ·  +%d bonus", reward)
+		celebrationUntil = time() + 6
+	end
+	freightToast.Text = text
+	freightToast.BackgroundColor3 = reward and gold or teal
+	freightToast.TextColor3 = reward and ink or Color3.new(1, 1, 1)
+	freightToast.Size = UDim2.new(freightToast.Size.X.Scale, freightToast.Size.X.Offset, 0, 56)
+	freightToast.Visible = true
+	toastUntil = time() + (reward and 6 or 3.5)
 end)
 local markers = {}
 local selected
 local strategic = false
 local center = Vector3.new(0,10,0)
 local height = 500
+local function shortView()
+	return gui.AbsoluteSize.Y < 430
+end
+local zoomIn = widget("ZoomIn","+",44,44,UDim2.new(0,34,1,-33),true)
+local zoomOut = widget("ZoomOut","−",44,44,UDim2.new(0,84,1,-33),true)
+local function zoom(steps)
+	height = math.clamp(height * 0.87^steps, 120, 800)
+end
+zoomIn.Activated:Connect(function() zoom(1) end)
+zoomOut.Activated:Connect(function() zoom(-1) end)
 local previous
 local keys = Enum.KeyCode
 local preview = Instance.new("Folder")
@@ -111,6 +194,7 @@ end
 
 local function updateSelection()
 	local id = strategic and selected or nil
+	detail.Visible = strategic and (id ~= nil or not shortView())
 	local link = id and region.links[id]
 	local planned = link and link.planned
 	local state = planned and world[id]:GetAttribute("State")
@@ -127,13 +211,22 @@ local function updateSelection()
 		local saved = world[id]:GetAttribute("SavedSeconds") or 0
 		detail.Text = string.format("%s\nBuilding  /  %ds left  /  %ds saved by help",
 			markerData.info, remaining, math.floor(saved + 0.01))
+	elseif not link and freight:FindFirstChild(id) then
+		local lines = {region.nodes[id].name}
+		for _, stock in freight[id]:GetChildren() do
+			local kind = stock:GetAttribute("Kind")
+			table.insert(lines, string.format("%s %d/%d %s  ·  +%g/min", kind,
+				stock:GetAttribute("Available"), stock:GetAttribute("Capacity"),
+				string.lower(stock.Name), stock:GetAttribute("UnitsPerMinute")))
+		end
+		detail.Text = table.concat(lines, "\n")
 	else
 		detail.Text = markerData.info .. (link and "  /  Open" or "")
 	end
 end
 
 commission.Activated:Connect(function()
-	if strategic and commission.Visible then request:FireServer("Commission", selected) end
+	if strategic and commission.Visible then send("Commission", selected) end
 end)
 
 local function marker(id,pos,label,info,route)
@@ -149,6 +242,51 @@ local function marker(id,pos,label,info,route)
 	end)
 	markers[id] = {item=item,pos=pos,route=route,info=info}
 end
+
+for _, location in freight:GetChildren() do
+	if region.nodes[location.Name] then
+		for _, stock in location:GetChildren() do
+			stock:GetAttributeChangedSignal("Available"):Connect(function()
+				if selected == location.Name then updateSelection() end
+			end)
+		end
+	end
+end
+
+local function layout()
+	local width = gui.AbsoluteSize.X
+	local compact = width < 700
+	local smallMarkers = compact or shortView()
+	local usableWidth = math.max(0, width - 24)
+	local touch = input.PreferredInput == Enum.PreferredInput.Touch
+	hud.Size = UDim2.fromOffset(math.min(448, usableWidth), 50)
+	hud.TextSize = compact and 13 or 14
+	objective.Size = UDim2.fromOffset(math.min(448, usableWidth), 36)
+	detail.Size = UDim2.fromOffset(math.min(482, usableWidth), 58)
+	detail.Visible = strategic and (selected ~= nil or not shortView())
+	feedback.Size = UDim2.fromOffset(math.min(380, usableWidth), 36)
+	freightToast.Size = UDim2.fromOffset(math.min(380, usableWidth), 56)
+	toggle.Position = touch and UDim2.fromOffset(66, 114) or UDim2.new(1, -66, 1, -34)
+	fleetToggle.Position = UDim2.new(1, -66, 0, compact and 114 or 27)
+	local panelTop = compact and 140 or (width < 1120 and 96 or 57)
+	fleetPanel.Position = UDim2.new(1, -12, 0, panelTop)
+	fleetPanel.Size = UDim2.new(0.92, 0, 1, -panelTop - (touch and 65 or 56))
+	feedback.Position = UDim2.new(0.5, 0, 0, compact and 162 or 112)
+	freightToast.Position = UDim2.new(0.5, 0, 0, compact and 210 or 160)
+	toggle.Text = (strategic and "Explore" or "Map") .. (touch and "" or "  [M]")
+	help.Text = touch and "Drag map to pan" or "WASD  Pan  /  Wheel  Zoom"
+	help.Visible = strategic and not compact
+	help.Size = UDim2.fromOffset(compact and 170 or 258, 34)
+	zoomIn.Visible = strategic and (touch or compact)
+	zoomOut.Visible = zoomIn.Visible
+	for _, markerData in markers do
+		markerData.item.Size = UDim2.fromOffset(
+			markerData.route and 76 or (smallMarkers and 122 or 174), 44)
+		markerData.item.TextSize = smallMarkers and 12 or 14
+	end
+end
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+input:GetPropertyChangedSignal("PreferredInput"):Connect(layout)
 for id,node in region.nodes do
 	marker(id,node.pos+Vector3.yAxis*14,node.name.."\n"..node.role,node.name.."  /  "..node.role,false)
 end
@@ -172,25 +310,26 @@ end
 local function setMode(enabled)
 	strategic = enabled
 	local camera = workspace.CurrentCamera
-	toggle.Text = enabled and "Explore  [M]" or "Map  [M]"
-	help.Visible = enabled
 	detail.Visible = enabled
 	if enabled then
-		detail.Text = "Select a road or location     /     Gold: buildable     /     White: surveyed alternate"
+		detail.Text = "Select a road or location\nGold road is buildable  ·  White is the surveyed alternate"
 		selected = nil
-		previous = {camera.CFrame,camera.Focus,camera.CameraType}
-		center = Vector3.new(0,10,0)
-		height = math.clamp(560*camera.ViewportSize.Y/camera.ViewportSize.X+125,400,760)
+		previous = {camera.CFrame,camera.Focus,camera.CameraType,guiService.TouchControlsEnabled}
+		center = Vector3.new(0, 10, shortView() and -40 or 0)
+		height = math.clamp(560 * camera.ViewportSize.Y / camera.ViewportSize.X + 125, 475, 760)
 		camera.CameraType = Enum.CameraType.Scriptable
+		guiService.TouchControlsEnabled = false
 		actions:BindActionAtPriority("LogisticsPan",function()
 			return Enum.ContextActionResult.Sink
 		end,false,4000,keys.W,keys.A,keys.S,keys.D,keys.Space,keys.Up,keys.Down,keys.Left,keys.Right)
 	elseif previous then
 		actions:UnbindAction("LogisticsPan")
+		guiService.TouchControlsEnabled = previous[4]
 		camera.CFrame = previous[1]
 		camera.Focus = previous[2]
 		camera.CameraType = previous[3]
 	end
+	layout()
 	updateSelection()
 end
 
@@ -199,23 +338,43 @@ toggle.Activated:Connect(function() setMode(not strategic) end)
 input.InputBegan:Connect(function(event,used)
 	if not used and event.KeyCode == keys.M then setMode(not strategic) end
 end)
-input.InputChanged:Connect(function(event)
-	if strategic and event.UserInputType == Enum.UserInputType.MouseWheel then
-		height = math.clamp(height * 0.87^event.Position.Z,120,800)
+input.InputChanged:Connect(function(event, processed)
+	if strategic and not processed and event.UserInputType == Enum.UserInputType.MouseWheel then
+		zoom(event.Position.Z)
 	end
 end)
-local function held(key)
-	return input:IsKeyDown(key) and 1 or 0
+local drag
+input.TouchStarted:Connect(function(touch, processed)
+	if strategic and not processed and not drag then drag = touch end
+end)
+input.TouchMoved:Connect(function(touch)
+	if strategic and touch == drag then
+		local scale = height * 1.4 / workspace.CurrentCamera.ViewportSize.Y
+		center -= Vector3.new(touch.Delta.X, 0, touch.Delta.Y) * scale
+	end
+end)
+input.TouchEnded:Connect(function(touch)
+	if touch == drag then drag = nil end
+end)
+local function held(key, alternate)
+	return (input:IsKeyDown(key) or input:IsKeyDown(alternate)) and 1 or 0
 end
+local nextRefresh = 0
 run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function(dt)
 	local camera = workspace.CurrentCamera
 	if feedback.Visible and time() >= feedbackUntil then feedback.Visible = false end
+	if freightToast.Visible and time() >= toastUntil then freightToast.Visible = false end
+	if fleetPanel.Visible and time() >= nextRefresh then
+		nextRefresh = time() + 0.5
+		refreshFleet()
+	end
 	if strategic then
 		if selected and region.links[selected] and world[selected]:GetAttribute("State") == "Building" then
 			updateSelection()
 		end
 		if not input:GetFocusedTextBox() then
-			local move = Vector3.new(held(keys.D)-held(keys.A),0,held(keys.S)-held(keys.W))
+			local move = Vector3.new(held(keys.D,keys.Right)-held(keys.A,keys.Left),0,
+				held(keys.S,keys.Down)-held(keys.W,keys.Up))
 			center += move * height * dt * 0.65
 			center = Vector3.new(math.clamp(center.X,-325,325),10,math.clamp(center.Z,-230,230))
 		end

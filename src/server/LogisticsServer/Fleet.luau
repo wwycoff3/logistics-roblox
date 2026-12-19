@@ -56,7 +56,7 @@ function Fleet:addCart(company, existing)
 	display:SetAttribute("Status", "Idle")
 	display.Parent = company.cartDisplay
 
-	local cart = {model = model, display = display, status = "Idle", node = company.depot}
+	local cart = {model = model, display = display, company = company, status = "Idle", node = company.depot}
 	table.insert(company.fleet, cart)
 	company.cartsById[id] = cart
 end
@@ -117,8 +117,17 @@ function Fleet:path(from, ids)
 end
 
 local function setStatus(cart, status)
+	if cart.status == status then return end
 	cart.status = status
 	cart.display:SetAttribute("Status", status)
+end
+
+local function travelDistance(points)
+	local distance = 0
+	for i = 2, #points do
+		distance += (points[i] - points[i - 1]).Magnitude
+	end
+	return distance
 end
 
 local function setJourney(cart, status, points)
@@ -134,7 +143,25 @@ local function placeCargo(cart, fraction)
 end
 
 function Fleet:beginLoading(cart, now)
-	cart.cargo = self.landscape.loadCargo(cart.model, cart.route.cargo)
+	if cart.paused then
+		cart.display:SetAttribute("NextDepartureAt", nil)
+		setStatus(cart, "Paused")
+		return
+	end
+
+	local trip, status, nextAt = cart.company.economy:book(cart.route, now)
+	if not trip then
+		cart.display:SetAttribute("NextDepartureAt", nextAt and math.ceil(nextAt))
+		setStatus(cart, status)
+		return
+	end
+
+	cart.trip = trip
+	cart.outbound = self:path(cart.route.from, cart.route.links)
+	local duration = travelDistance(cart.outbound) / self.tuning.cartSpeed * 2
+		+ self.tuning.loadingSeconds + self.tuning.unloadingSeconds
+	cart.display:SetAttribute("NextDepartureAt", math.ceil(now + duration))
+	cart.cargo = self.landscape.loadCargo(cart.model, cart.route.cargo, trip.quantity)
 	placeCargo(cart, 0)
 	cart.phaseEnd = now + self.tuning.loadingSeconds
 	setStatus(cart, "Loading")
@@ -154,12 +181,41 @@ function Fleet:startRoute(cart, route, connector, now)
 	if (cart.model:GetPivot().Position - approach[1]).Magnitude > 0.05 then
 		table.insert(approach, 1, cart.model:GetPivot().Position)
 	end
+	cart.display:SetAttribute("NextDepartureAt", math.ceil(now + travelDistance(approach) / self.tuning.cartSpeed))
 	setJourney(cart, "Heading to pickup", approach)
+end
+
+local function setPaused(cart, paused)
+	cart.paused = paused
+	cart.display:SetAttribute("PauseRequested", paused)
+end
+
+function Fleet:pause(company, cartId, paused, now)
+	local cart = company.cartsById[cartId]
+	if not cart or not cart.route then return "Select an assigned ox cart." end
+	if cart.paused == paused then return paused and "Pause already set." or "Cart is already running." end
+	setPaused(cart, paused)
+	if cart.trip or cart.status == "Heading to pickup" then
+		return paused and "Cart will pause at the next pickup yard." or "Cart will keep running."
+	end
+	self:beginLoading(cart, now)
+	return paused and "Cart paused." or "Cart resumed."
 end
 
 function Fleet:assign(company, cartId, routeId, now)
 	local cart, route = company.cartsById[cartId], self.routes[routeId]
 	if not cart or not route then return "Select a valid cart and freight route." end
+	local supply, demand = company.economy:market(route)
+	if not supply or not demand or demand.spec.payment <= 0 then return "This route has no freight market." end
+	if cart.route == route then
+		if cart.pending then
+			cart.pending = nil
+			cart.display:SetAttribute("PendingRouteId", nil)
+			return "Reassignment canceled."
+		end
+		return "Cart is assigned to this route."
+	end
+	if cart.pending and cart.pending.route == route then return "Reassignment already queued." end
 	for _, id in route.links do
 		if not self:isOpen(id) then return "This route needs a completed road." end
 	end
@@ -167,17 +223,11 @@ function Fleet:assign(company, cartId, routeId, now)
 	local connector = self:connector(from, route.from)
 	if not connector then return "The cart cannot reach this route on open roads." end
 
-	if cart.route == route then
-		if cart.pending then
-			cart.pending = nil
-			cart.display:SetAttribute("PendingRouteId", nil)
-		end
-		return "Cart is assigned to this route."
-	end
-	if cart.route then
+	setPaused(cart, false)
+	if cart.trip or cart.status == "Heading to pickup" then
 		cart.pending = {route = route, connector = connector}
 		cart.display:SetAttribute("PendingRouteId", route.id)
-		return "Reassignment queued for after the current round trip."
+		return "Reassignment queued for the next pickup yard."
 	end
 	for _, part in cart.model:GetDescendants() do
 		if part:IsA("BasePart") then part.CanCollide = false end
@@ -209,18 +259,23 @@ end
 
 function Fleet:step(cart, now, dt)
 	local status, route = cart.status, cart.route
-	if status == "Idle" then return end
+	if status == "Idle" or status == "Paused" then return end
+	if status == "Waiting for supply" or status == "Waiting for demand" or status == "Waiting for funds"
+		or status == "Unprofitable route" then
+		self:beginLoading(cart, now)
+		return
+	end
 	if status == "Loading" then
 		local fraction = math.clamp(1 - (cart.phaseEnd - now) / self.tuning.loadingSeconds, 0, 1)
 		placeCargo(cart, fraction)
 		if fraction == 1 then
-			cart.outbound = self:path(route.from, route.links)
 			setJourney(cart, "Outbound", cart.outbound)
 		end
 	elseif status == "Unloading" then
 		local fraction = math.clamp((cart.phaseEnd - now) / self.tuning.unloadingSeconds, 0, 1)
 		placeCargo(cart, fraction)
 		if fraction == 0 then
+			cart.company.economy:deliver(cart.trip)
 			cart.cargo:Destroy()
 			cart.cargo = nil
 			local reverse = {}
@@ -233,7 +288,11 @@ function Fleet:step(cart, now, dt)
 			setStatus(cart, "Unloading")
 		else
 			cart.node = route.from
-			if status == "Returning" and cart.pending then
+			if status == "Returning" then
+				cart.company.economy:complete(cart.trip)
+				cart.trip = nil
+			end
+			if cart.pending then
 				local nextJob = cart.pending
 				self:startRoute(cart, nextJob.route, nextJob.connector, now)
 			else
