@@ -55,6 +55,69 @@ end
 
 local Landscape = {}
 
+function Landscape.horseWagon(parent, pos)
+	local wagon = model(parent, "HorseWagon")
+	local function piece(name, x, y, z, w, h, d, color, rotation, shape)
+		return block(wagon, name, pos + V(x, y, z), V(w, h, d), color, rotation, shape)
+	end
+	piece("FreightBed", 0, 2.6, 1.9, 7.7, 0.65, 10.5, "92613D")
+	piece("Bench", 0, 4.5, -2.5, 7, 0.6, 1.8, "2D716C")
+	piece("Tailgate", 0, 4.25, 7.1, 7.4, 2.4, 0.65, "23827B")
+	for _, side in {-1, 1} do
+		piece("Sideboard", side * 3.65, 4.25, 2.8, 0.55, 2.4, 9.1, "23827B")
+		piece("Shaft", side * 1.8, 2.65, -6.7, 0.42, 0.43, 8, dark)
+		piece("Ear", side * 0.56, 7.7, -12.25, 0.44, 1.45, 0.55, dark, CFrame.Angles(0, 0, side * -0.18))
+		for _, axle in {-1.5, 5.3} do
+			piece("Wheel", side * 4, 2, axle, 0.65, 3.95, 3.95, dark, nil, Enum.PartType.Cylinder)
+			piece("Hub", side * 4.4, 2, axle, 0.25, 1.15, 1.15, "E7AB52", nil, Enum.PartType.Cylinder)
+		end
+		for _, hoof in {-7.4, -10.4} do
+			piece("HorseLeg", side * 0.85, 1.65, hoof, 0.72, 3.3, 0.8, "633F34")
+		end
+	end
+	piece("HorseBody", 0, 4.05, -8.8, 2.8, 2.6, 5.2, "B56C43", nil, Enum.PartType.Ball)
+	piece("HorseNeck", 0, 5.65, -10.9, 1.75, 3.6, 1.65, "B56C43", CFrame.Angles(0.32, 0, 0))
+	piece("Mane", 0, 5.9, -10.05, 0.75, 2.8, 0.6, dark, CFrame.Angles(0.32, 0, 0))
+	piece("HorseHead", 0, 6.65, -12.1, 1.55, 1.7, 2.5, "B56C43", CFrame.Angles(-0.27, 0, 0))
+	piece("Muzzle", 0, 6.35, -13.15, 1.35, 0.95, 1, "E7B384")
+	piece("Tail", 0, 2.8, -6.15, 0.66, 2.6, 0.7, dark, CFrame.Angles(0.42, 0, 0))
+	wagon.WorldPivot = CFrame.new(pos)
+	return wagon
+end
+
+function Landscape.growTown(town, pos, id)
+	if town:FindFirstChild("FreightMarket") then return end
+	local market = model(town, "FreightMarket")
+	local side = id == "kingston" and 1 or -1
+	house(market, pos + V(side * 47, 0, -8), "E9BC79", "24786A")
+	local stall = pos + V(side * 45, 0, 9)
+	block(market, "MarketCounter", stall + V(0, 2, 0), V(10, 2.4, 4), wood)
+	for _, x in {-4.5, 4.5} do
+		block(market, "CanopyPost", stall + V(x, 3, 0), V(0.6, 6, 0.6), dark)
+	end
+	for i = -2, 2 do
+		block(market, "Canopy", stall + V(i * 2, 6, 0), V(2, 0.35, 6), i % 2 == 0 and cream or "BA4A36")
+	end
+end
+
+function Landscape.wagonFacilities(town, pos)
+	if town:FindFirstChild("WagonFreightStand") then return end
+	local stand = model(town, "WagonFreightStand")
+	local center = pos + V(0, 0, 29)
+	block(stand, "LoadingPlatform", center + V(0, 1, 0), V(20, 2, 11), wood)
+	for _, side in {-1, 1} do
+		block(stand, "Post", center + V(side * 9, 5, 0), V(1, 9, 1), dark)
+		block(stand, "Roof", center + V(side * 5, 10.5, 0), V(12, 1, 13),
+			"1B6D66", CFrame.Angles(0, 0, side * -0.27))
+	end
+	block(stand, "WagonSign", center + V(0, 8, 5.8), V(12, 2.7, 0.4), cream)
+	for _, side in {-1, 1} do
+		block(stand, "WagonEmblemWheel", center + V(side * 1.5, 7.6, 6.08), V(0.22, 0.65, 0.65),
+			dark, CFrame.Angles(0, math.pi / 2, 0), Enum.PartType.Cylinder)
+	end
+	block(stand, "WagonEmblemBed", center + V(0, 8.25, 6.1), V(4.5, 0.65, 0.22), "1B6D66")
+end
+
 function Landscape.generate(region)
 	if workspace:FindFirstChild("LogisticsRegion") then return end
 	local world = model(workspace,"LogisticsRegion")
@@ -205,18 +268,21 @@ function Landscape.workPost(parent, position)
 	return site, post
 end
 
-function Landscape.loadCargo(cartModel, cargo, quantity)
+function Landscape.loadCargo(cartModel, cargo, quantity, kind)
 	local load = model(cartModel, "Cargo")
 	load.WorldPivot = cartModel:GetPivot()
 	for i = 1, quantity do
-		local offset = quantity == 1 and 0 or (-1.25 + (i - 1) * 2.5 / (quantity - 1))
+		local column = kind == "horse" and ((i - 1) % 2 + 1) or i
+		local columns = kind == "horse" and math.min(quantity, 2) or quantity
+		local offset = columns == 1 and 0 or (-1.25 + (column - 1) * 2.5 / (columns - 1))
+		local row = kind == "horse" and math.floor((i - 1) / 2) * 3.6 + 0.3 or 0
 		local size, color, shape = V(2.3, 2.8, 3.3), "FFE6AC", Enum.PartType.Ball
 		if cargo == "Timber" then
 			size, color, shape = V(5.8, 1.8, 1.8), "B37641", Enum.PartType.Cylinder
 		elseif cargo == "Iron ore" then
 			size, color, shape = V(2.4, 2.3, 2.8), "64748A", Enum.PartType.Block
 		end
-		local localPosition = cargo == "Timber" and V(offset, 3.5, 0) or V(offset, 3.8, 0)
+		local localPosition = cargo == "Timber" and V(offset, 3.5, row) or V(offset, 3.8, row)
 		local rotation = cargo == "Timber" and CFrame.Angles(0, math.pi / 2, 0) or CFrame.Angles(0, i * 0.28, 0)
 		local cf = cartModel:GetPivot() * CFrame.new(localPosition) * rotation
 		local part = block(load, cargo, cf.Position, size, color, cf.Rotation, shape)

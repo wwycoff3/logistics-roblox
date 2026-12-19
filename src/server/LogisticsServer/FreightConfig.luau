@@ -1,6 +1,4 @@
 return {
-	cartCapacity = 2,
-	roundTripCost = 4,
 	supply = {
 		farm = {Grain = {initial = 8, capacity = 8, unitsPerMinute = 3}},
 		mill = {Timber = {initial = 3, capacity = 5, unitsPerMinute = 2}},

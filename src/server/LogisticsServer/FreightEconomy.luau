@@ -4,7 +4,7 @@ local Contract = require(script.Parent.FreightContract)
 local Economy = {}
 Economy.__index = Economy
 
-local function registerLocations(config, parent, kind, now)
+local function registerLocations(config, parent, kind, now, saved)
 	local locations = {}
 	for id, commodities in config do
 		local location = Instance.new("Folder")
@@ -12,35 +12,55 @@ local function registerLocations(config, parent, kind, now)
 		location.Parent = parent
 		locations[id] = {}
 		for name, spec in commodities do
+			local restored = saved[id] and saved[id][name]
+			local amount = restored and math.min(restored, spec.capacity) or spec.initial
 			local display = Instance.new("Folder")
 			display.Name = name
 			display:SetAttribute("Kind", kind)
-			display:SetAttribute("Available", spec.initial)
+			display:SetAttribute("Available", math.floor(amount))
 			display:SetAttribute("Capacity", spec.capacity)
 			display:SetAttribute("UnitsPerMinute", spec.unitsPerMinute)
 			display:SetAttribute("Payment", spec.payment)
 			display.Parent = location
 			locations[id][name] = {
-				amount = spec.initial, reserved = 0, updated = now, spec = spec, display = display,
+				amount = amount, reserved = 0, updated = now, spec = spec, display = display,
 			}
 		end
 	end
 	return locations
 end
 
-function Economy.new(company, player, now, notify)
+function Economy:establishService(revenue, expenses)
+	local service = Instance.new("Folder")
+	service.Name = "StarterService"
+	service:SetAttribute("Revenue", revenue)
+	service:SetAttribute("Expenses", expenses)
+	self.service = service
+	service.Parent = self.display
+end
+
+function Economy.new(company, player, now, notify, data, defaultTripCost, delivered)
 	local display = Instance.new("Folder")
 	display.Name = "Freight"
 	local self = setmetatable({
 		company = company, player = player, display = display, notify = notify,
-		reserved = 0, pendingRevenue = 0, advance = 0, freightRevenue = 0, bonuses = 0, expenses = 0,
-		supply = registerLocations(Config.supply, display, "Supply", now),
-		demand = registerLocations(Config.demand, display, "Demand", now),
-		contract = Contract.new(Config.firstContract, display),
+		reserved = 0, pendingRevenue = 0, advance = data.advance, freightRevenue = data.revenue,
+		bonuses = data.bonuses, expenses = data.expenses, defaultTripCost = defaultTripCost,
+		delivered = delivered,
+		supply = registerLocations(Config.supply, display, "Supply", now, data.supply),
+		demand = registerLocations(Config.demand, display, "Demand", now, data.demand),
+		contract = Contract.new(Config.firstContract, display, data.contractUnits, data.contractComplete),
 	}, Economy)
+	if data.service then self:establishService(data.service.revenue, data.service.expenses) end
 	self:publish()
 	display.Parent = player
 	return self
+end
+
+function Economy:recoveryTarget()
+	local cost = self.defaultTripCost
+	for _, cart in self.company.fleet do cost = math.max(cost, cart.spec.tripCost) end
+	return cost
 end
 
 function Economy:publish()
@@ -51,7 +71,8 @@ function Economy:publish()
 	player:SetAttribute("OperatingProfit", self.freightRevenue - self.expenses)
 	player:SetAttribute("EstimatedOperatingProfit", self.freightRevenue + self.pendingRevenue - self.expenses - self.reserved)
 	player:SetAttribute("NetProfit", self.freightRevenue + self.bonuses - self.expenses)
-	player:SetAttribute("CanRecover", Config.roundTripCost > self.company.credits and self.reserved == 0)
+	player:SetAttribute("AvailableCredits", math.max(0, self.company.credits - self.reserved - self.advance))
+	player:SetAttribute("CanRecover", self:recoveryTarget() > self.company.credits and self.reserved == 0)
 end
 
 function Economy:canInvest(cost)
@@ -64,10 +85,11 @@ function Economy:invest(cost)
 end
 
 function Economy:recover()
-	if self.reserved > 0 or self.company.credits >= Config.roundTripCost then
+	local target = self:recoveryTarget()
+	if self.reserved > 0 or self.company.credits >= target then
 		return "A dispatch advance is available when you cannot cover a trip."
 	end
-	local shortfall = Config.roundTripCost - self.company.credits
+	local shortfall = target - self.company.credits
 	self.advance += shortfall
 	self.company.credits += shortfall
 	self:publish()
@@ -103,14 +125,14 @@ function Economy:market(route)
 	return origin and origin[route.cargo], destination and destination[route.cargo]
 end
 
-function Economy:book(route, now)
+function Economy:book(route, spec, now)
 	local supply, demand = self:market(route)
-	local cost = Config.roundTripCost
+	local cost = spec.tripCost
 	local minimum = math.floor(cost / demand.spec.payment) + 1
-	if minimum > Config.cartCapacity then return nil, "Unprofitable route" end
+	if minimum > spec.capacity then return nil, "Unprofitable route" end
 	if self.company.credits - self.reserved < cost then return nil, "Waiting for funds" end
 
-	local quantity = math.min(Config.cartCapacity, available(supply), available(demand))
+	local quantity = math.min(spec.capacity, available(supply), available(demand))
 	if quantity < minimum then
 		local function readyAt(stock)
 			local missing = minimum + stock.reserved - stock.amount
@@ -158,15 +180,44 @@ function Economy:deliver(trip)
 	if reward then
 		self.bonuses += reward
 		self.company.credits += reward
-		local service = Instance.new("Folder")
-		service.Name = "StarterService"
-		service:SetAttribute("Revenue", 0)
-		service:SetAttribute("Expenses", 0)
-		self.service = service
-		service.Parent = self.display
+		self:establishService(0, 0)
 	end
 	self:publish()
+	self.delivered(trip.route.to, trip.quantity)
 	self.notify(trip.quantity, trip.route.cargo, trip.payment, reward, repaid)
+end
+
+function Economy:restoreReturn(saved)
+	self.reserved += saved.cost
+	return {state = "Delivered", cost = saved.cost, service = saved.service and self.service or nil}
+end
+
+function Economy:snapshot(carts)
+	local function stockAmounts(locations)
+		local result = {}
+		for id, commodities in locations do
+			result[id] = {}
+			for name, stock in commodities do result[id][name] = stock.amount end
+		end
+		return result
+	end
+	local supply = stockAmounts(self.supply)
+	-- Undelivered freight restarts at pickup. Release its stock and uncommitted demand.
+	for _, cart in carts do
+		local trip = cart.trip
+		if trip and trip.state == "Booked" then
+			local route = trip.route
+			local origin = supply[route.from]
+			origin[route.cargo] = math.min(self.supply[route.from][route.cargo].spec.capacity,
+				origin[route.cargo] + trip.quantity)
+		end
+	end
+	return {
+		revenue = self.freightRevenue, bonuses = self.bonuses, expenses = self.expenses, advance = self.advance,
+		contractUnits = self.contract.delivered, contractComplete = self.contract.complete,
+		supply = supply, demand = stockAmounts(self.demand),
+		service = self.service and {revenue = self.service:GetAttribute("Revenue"), expenses = self.service:GetAttribute("Expenses")},
+	}
 end
 
 function Economy:complete(trip)

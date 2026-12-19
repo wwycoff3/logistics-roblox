@@ -1,0 +1,107 @@
+local Data = {}
+local VERSION = 1
+
+local function number(value)
+	return type(value) == "number" and value >= 0 and value < math.huge
+end
+
+local function integer(value)
+	return number(value) and value % 1 == 0
+end
+
+function Data.new(ownerId, region)
+	return {
+		version = VERSION, ownerId = ownerId, credits = region.start.credits, horse = false,
+		vehicles = {{kind = "ox", node = region.start.depot, paused = false}}, roads = {},
+		deliveredByTown = {}, grownTowns = {},
+		economy = {revenue = 0, bonuses = 0, expenses = 0, advance = 0, contractUnits = 0, contractComplete = false,
+			supply = {}, demand = {}},
+	}
+end
+
+function Data.valid(data, ownerId, region, tuning, config)
+	if type(data) ~= "table" or data.version ~= VERSION or data.ownerId ~= ownerId
+		or not number(data.credits) or type(data.horse) ~= "boolean" then return false end
+
+	local e = data.economy
+	if type(e) ~= "table" or not number(e.revenue) or not number(e.bonuses) or not number(e.expenses)
+		or not number(e.advance) or not integer(e.contractUnits) or type(e.contractComplete) ~= "boolean"
+		or type(e.supply) ~= "table" or type(e.demand) ~= "table" then return false end
+	if e.contractComplete ~= (e.service ~= nil) then return false end
+	if e.service ~= nil and (type(e.service) ~= "table" or not number(e.service.revenue) or not number(e.service.expenses)) then
+		return false
+	end
+	for _, kind in {"supply", "demand"} do
+		for id, commodities in e[kind] do
+			local location = config[kind][id]
+			if not location or type(commodities) ~= "table" then return false end
+			for cargo, amount in commodities do
+				if not location[cargo] or not number(amount) then return false end
+			end
+		end
+	end
+
+	if type(data.roads) ~= "table" or type(data.deliveredByTown) ~= "table" or type(data.grownTowns) ~= "table" then
+		return false
+	end
+	for id, road in data.roads do
+		if not region.links[id] or not region.links[id].planned then return false end
+		if road ~= true and (type(road) ~= "table" or not number(road.remaining) or not number(road.saved)) then return false end
+	end
+	for id, count in data.deliveredByTown do
+		if not config.demand[id] or not integer(count) then return false end
+	end
+	for id, grown in data.grownTowns do
+		if not config.demand[id] or grown ~= true then return false end
+	end
+
+	local routes = {}
+	for _, route in region.freight do routes[route.id] = route end
+	local function validRoute(id)
+		if type(id) ~= "string" then return false end
+		local route = routes[id]
+		if not route then return false end
+		for _, link in route.links do
+			if region.links[link].planned and data.roads[link] ~= true then return false end
+		end
+		return true
+	end
+
+	local vehicles = data.vehicles
+	if type(vehicles) ~= "table" or #vehicles == 0 or not vehicles[1] then return false end
+	local reserved, count = 0, 0
+	for index, cart in vehicles do
+		if not integer(index) or index < 1 or index > #vehicles or type(cart) ~= "table" then return false end
+		count += 1
+		if not tuning.vehicles[cart.kind] or (cart.kind == "horse" and not data.horse)
+			or not region.nodes[cart.node] or type(cart.paused) ~= "boolean" then return false end
+		if (cart.route ~= nil and not validRoute(cart.route))
+			or (cart.pending ~= nil and (not cart.route or not validRoute(cart.pending))) then
+			return false
+		end
+		if cart.returning ~= nil then
+			local trip = cart.returning
+			if type(trip) ~= "table" or not cart.route or not number(trip.cost) or type(trip.service) ~= "boolean"
+				or (trip.service and not e.service) then return false end
+			reserved += trip.cost
+		end
+	end
+	return count == #vehicles and vehicles[1].kind == "ox" and data.credits >= reserved
+end
+
+function Data.capture(company, projects, world, region, now, fleet)
+	local data = {
+		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
+		vehicles = fleet:snapshot(company), roads = {}, economy = company.economy:snapshot(company.fleet),
+		deliveredByTown = table.clone(company.deliveredByTown), grownTowns = table.clone(company.grownTowns),
+	}
+	for id, link in region.links do
+		if link.planned and world[id]:GetAttribute("State") == "Open" then data.roads[id] = true end
+	end
+	for id, project in projects do
+		data.roads[id] = {remaining = math.max(0, project.finish - now), saved = project.saved}
+	end
+	return data
+end
+
+return Data

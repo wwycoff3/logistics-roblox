@@ -1,7 +1,7 @@
 local FreightContract = {}
 FreightContract.__index = FreightContract
 
-function FreightContract.new(spec, parent)
+function FreightContract.new(spec, parent, delivered, complete)
 	local display = Instance.new("Folder")
 	display.Name = "Contract"
 	display:SetAttribute("Origin", spec.from)
@@ -9,10 +9,10 @@ function FreightContract.new(spec, parent)
 	display:SetAttribute("Commodity", spec.cargo)
 	display:SetAttribute("Required", spec.quantity)
 	display:SetAttribute("Reward", spec.reward)
-	display:SetAttribute("Delivered", 0)
-	display:SetAttribute("Complete", false)
+	display:SetAttribute("Delivered", delivered)
+	display:SetAttribute("Complete", complete)
 	display.Parent = parent
-	return setmetatable({spec = spec, display = display, delivered = 0, complete = false}, FreightContract)
+	return setmetatable({spec = spec, display = display, delivered = delivered, complete = complete}, FreightContract)
 end
 
 function FreightContract:matches(route)

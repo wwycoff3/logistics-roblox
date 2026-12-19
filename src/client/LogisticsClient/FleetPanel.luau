@@ -55,11 +55,22 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 	local recover = row("Recover", "Request dispatch advance", 44, true)
 	recover.LayoutOrder = 3
 	recover.Activated:Connect(function() send("Recover") end)
-	local buy = row("BuyCart", "Buy ox cart  /  " .. tuning.cartCost .. " credits", 44, true)
+	local techToggle = row("TechnologyToggle", "Technology", 44, true)
+	techToggle.LayoutOrder = 4
+	local techInfo = row("TechnologyProgress", "", 108, false)
+	techInfo.LayoutOrder = 5
+	local unlock = row("UnlockHorse", "", 44, true)
+	unlock.LayoutOrder = 6
+	unlock.Activated:Connect(function() send("UnlockHorse") end)
+	local techOpen = false
+	local buy = row("BuyCart", "Buy ox cart  /  " .. tuning.vehicles.ox.price .. " credits", 44, true)
 	buy.LayoutOrder = 10010
 	buy.Activated:Connect(function() send("BuyCart") end)
 	local finances = row("Finances", "", 44, false)
-	finances.LayoutOrder = 10011
+	finances.LayoutOrder = 10012
+	local wagon = row("BuyWagon", "Buy horse wagon  /  " .. tuning.vehicles.horse.price .. " credits", 44, true)
+	wagon.LayoutOrder = 10011
+	wagon.Activated:Connect(function() send("BuyWagon") end)
 	local pause = row("PauseCart", "", 44, true)
 	pause.LayoutOrder = 9999
 	local assignment = row("Assignment", "", 30, false)
@@ -74,6 +85,11 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 			send("Pause", selected.Name, not selected:GetAttribute("PauseRequested"))
 		end
 	end)
+
+	local function vehicleName(cart)
+		local spec = tuning.vehicles[cart:GetAttribute("VehicleType")] or tuning.vehicles.ox
+		return ("%s %02d"):format(spec.name, cart:GetAttribute("Number"))
+	end
 	for i, route in region.freight do
 		local from, to = region.nodes[route.from].name, region.nodes[route.to].name
 		local label = string.format("%s  |  %s to %s%s", route.cargo, from, to,
@@ -83,7 +99,11 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 		button.Activated:Connect(function()
 			if selected then send("Assign", selected.Name, route.id) end
 		end)
-		routes[route.id] = {data = route, button = button, label = label}
+		routes[route.id] = {
+			data = route, button = button, label = label,
+			supply = freight:WaitForChild(route.from):WaitForChild(route.cargo),
+			demand = freight:WaitForChild(route.to):WaitForChild(route.cargo),
+		}
 	end
 
 	local function refresh()
@@ -91,6 +111,28 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 		local commodity = contract:GetAttribute("Commodity")
 		local complete = contract:GetAttribute("Complete")
 		local service = freight:FindFirstChild("StarterService")
+		local unlocked = player:GetAttribute("HorseUnlocked") == true
+		local delivered = player:GetAttribute("DeliveredUnits") or 0
+		local available = player:GetAttribute("AvailableCredits") or 0
+		local tech, ox, horse = tuning.horseTechnology, tuning.vehicles.ox, tuning.vehicles.horse
+		local serviceCount = service and 1 or 0
+		local eligible = serviceCount >= tech.services and delivered >= tech.deliveries and available >= tech.price
+		techToggle.Text = techOpen and "Close technology" or (unlocked and "Technology · Horse Wagon" or "Technology · Next: Horse Wagon")
+		techInfo.Visible = techOpen
+		unlock.Visible = techOpen and not unlocked
+		wagon.Visible = unlocked
+		if unlocked then
+			techInfo.Text = ("Current capabilities\nOx cart · %d units · %d/trip\nHorse wagon · %d units · %d/trip · %.1f× speed"):format(
+				ox.capacity, ox.tripCost, horse.capacity, horse.tripCost, horse.speed / ox.speed)
+		else
+			techInfo.Text = ("Ox cart · %d units · %d/trip\nNext: Horse Wagon · %d units · %d/trip · %.1f× speed\n%d/%d services  ·  %d/%d delivered\n%d credits available  ·  %d to unlock"):format(
+				ox.capacity, ox.tripCost, horse.capacity, horse.tripCost, horse.speed / ox.speed,
+				serviceCount, tech.services, delivered, tech.deliveries, math.floor(available), tech.price)
+		end
+		unlock.Text = ("Unlock Horse Wagon  /  %d credits"):format(tech.price)
+		unlock.Active = eligible
+		unlock.AutoButtonColor = eligible
+		unlock.BackgroundColor3 = eligible and colors.teal or Color3.fromHex("44535A")
 		local assigned = 0
 		contractRow.Text = string.format("%s\n%s → %s\n%d/%d %s  ·  %d-credit bonus",
 			complete and "Contract complete" or "First freight contract",
@@ -105,7 +147,6 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 		for cart, item in carts do
 			local active, pending = routes[cart:GetAttribute("RouteId")], routes[cart:GetAttribute("PendingRouteId")]
 			local status = cart:GetAttribute("Status")
-			local number = cart:GetAttribute("Number")
 			if service and active and active.data.from == origin and active.data.to == destination
 				and active.data.cargo == commodity then
 				assigned += 1
@@ -113,7 +154,7 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 			if status == "Outbound" then status = "Operating" end
 			local nextAt = cart:GetAttribute("NextDepartureAt")
 			local paused = cart:GetAttribute("PauseRequested")
-			local rows = {string.format("Ox cart %02d  /  %s", number, status), active and active.label or "Unassigned"}
+			local rows = {vehicleName(cart) .. "  /  " .. status, active and active.label or "Unassigned"}
 			if pending then table.insert(rows, "Next: " .. pending.label) end
 			if paused and status ~= "Paused" then
 				table.insert(rows, "Pausing at pickup yard")
@@ -136,16 +177,13 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 		if pause.Visible then
 			pause.Text = selected:GetAttribute("PauseRequested") and "Resume selected cart" or "Pause selected cart"
 		end
-		assignment.Text = selected and ("Assign ox cart %02d"):format(selected:GetAttribute("Number"))
-			or "Select an ox cart to assign a route"
+		assignment.Text = selected and ("Assign " .. vehicleName(selected)) or "Select a vehicle to assign a route"
 		for _, route in routes do
 			local open = true
 			for _, id in route.data.links do
 				if world[id]:GetAttribute("State") ~= "Open" then open = false end
 			end
-			local data = route.data
-			local supply = freight[data.from][data.cargo]
-			local demand = freight[data.to][data.cargo]
+			local supply, demand = route.supply, route.demand
 			route.button.Text = route.label .. (open and ("\nSupply %d  ·  Demand %d  ·  %d/unit"):format(
 				supply:GetAttribute("Available"), demand:GetAttribute("Available"), demand:GetAttribute("Payment"))
 				or "\nRoad required")
@@ -153,6 +191,10 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 		end
 	end
 
+	techToggle.Activated:Connect(function()
+		techOpen = not techOpen
+		refresh()
+	end)
 	local function addCart(cart)
 		if carts[cart] then return end
 		local item = row(cart.Name, "", 56, true)
@@ -174,6 +216,9 @@ function FleetPanel.mount(gui, player, region, tuning, send, world, freight, col
 	end
 	contract.AttributeChanged:Connect(refresh)
 	player:GetAttributeChangedSignal("CanRecover"):Connect(refresh)
+	for _, key in {"HorseUnlocked", "DeliveredUnits", "AvailableCredits"} do
+		player:GetAttributeChangedSignal(key):Connect(refresh)
+	end
 	freight.ChildAdded:Connect(refresh)
 	refresh()
 

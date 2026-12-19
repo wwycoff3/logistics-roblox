@@ -25,7 +25,7 @@ function Fleet.new(region, tuning, world, landscape)
 	}, Fleet)
 end
 
-function Fleet:initialize(company, player)
+function Fleet:initialize(company, player, vehicles)
 	local folder = Instance.new("Folder")
 	folder.Name = company.id
 	folder.Parent = self.container
@@ -35,30 +35,43 @@ function Fleet:initialize(company, player)
 	display.Name = "Fleet"
 	display.Parent = player
 	company.cartDisplay = display
-	self:addCart(company, self.starter)
+	for index, saved in vehicles do
+		self:addCart(company, saved.kind, index == 1 and self.starter or nil)
+	end
 	self.starter = nil
 end
 
-function Fleet:addCart(company, existing)
+function Fleet:addCart(company, kind, existing)
 	local index = #company.fleet + 1
 	local id = string.format("cart_%02d", index)
-	local model = existing or self.template:Clone()
-	model.Name = id
-	if not existing then
-		local depot = self.region.nodes[company.depot].pos
-		model:PivotTo(CFrame.new(depot + Vector3.new(6 - (index - 1) * 11, 0, 5)))
+	local depot = self.region.nodes[company.depot].pos
+	local parking = depot + Vector3.new(6 - (index - 1) * 11, 0, 5)
+	local model = existing
+	if not model then
+		model = kind == "horse" and self.landscape.horseWagon(company.cartModels, parking) or self.template:Clone()
+		model:PivotTo(CFrame.new(parking))
 		model.Parent = company.cartModels
 	end
+	model.Name = id
+	model:SetAttribute("VehicleType", kind)
 
 	local display = Instance.new("Folder")
 	display.Name = id
 	display:SetAttribute("Number", index)
+	display:SetAttribute("VehicleType", kind)
 	display:SetAttribute("Status", "Idle")
 	display.Parent = company.cartDisplay
 
-	local cart = {model = model, display = display, company = company, status = "Idle", node = company.depot}
+	local cart = {model = model, display = display, company = company, status = "Idle", node = company.depot,
+		kind = kind, spec = self.tuning.vehicles[kind]}
 	table.insert(company.fleet, cart)
 	company.cartsById[id] = cart
+end
+
+local function makeMobile(cart)
+	for _, part in cart.model:GetDescendants() do
+		if part:IsA("BasePart") then part.CanCollide = false end
+	end
 end
 
 function Fleet:isOpen(linkId)
@@ -136,6 +149,12 @@ local function setJourney(cart, status, points)
 	setStatus(cart, status)
 end
 
+local function returnPath(points)
+	local reverse = {}
+	for i = #points, 1, -1 do table.insert(reverse, points[i]) end
+	return reverse
+end
+
 local function placeCargo(cart, fraction)
 	local side = (1 - fraction) * 5
 	local lift = math.sin(fraction * math.pi) * 1.4 - (1 - fraction) * 1.5
@@ -149,7 +168,7 @@ function Fleet:beginLoading(cart, now)
 		return
 	end
 
-	local trip, status, nextAt = cart.company.economy:book(cart.route, now)
+	local trip, status, nextAt = cart.company.economy:book(cart.route, cart.spec, now)
 	if not trip then
 		cart.display:SetAttribute("NextDepartureAt", nextAt and math.ceil(nextAt))
 		setStatus(cart, status)
@@ -158,10 +177,10 @@ function Fleet:beginLoading(cart, now)
 
 	cart.trip = trip
 	cart.outbound = self:path(cart.route.from, cart.route.links)
-	local duration = travelDistance(cart.outbound) / self.tuning.cartSpeed * 2
+	local duration = travelDistance(cart.outbound) / cart.spec.speed * 2
 		+ self.tuning.loadingSeconds + self.tuning.unloadingSeconds
 	cart.display:SetAttribute("NextDepartureAt", math.ceil(now + duration))
-	cart.cargo = self.landscape.loadCargo(cart.model, cart.route.cargo, trip.quantity)
+	cart.cargo = self.landscape.loadCargo(cart.model, cart.route.cargo, trip.quantity, cart.kind)
 	placeCargo(cart, 0)
 	cart.phaseEnd = now + self.tuning.loadingSeconds
 	setStatus(cart, "Loading")
@@ -181,7 +200,7 @@ function Fleet:startRoute(cart, route, connector, now)
 	if (cart.model:GetPivot().Position - approach[1]).Magnitude > 0.05 then
 		table.insert(approach, 1, cart.model:GetPivot().Position)
 	end
-	cart.display:SetAttribute("NextDepartureAt", math.ceil(now + travelDistance(approach) / self.tuning.cartSpeed))
+	cart.display:SetAttribute("NextDepartureAt", math.ceil(now + travelDistance(approach) / cart.spec.speed))
 	setJourney(cart, "Heading to pickup", approach)
 end
 
@@ -190,9 +209,60 @@ local function setPaused(cart, paused)
 	cart.display:SetAttribute("PauseRequested", paused)
 end
 
+function Fleet:restore(company, vehicles, now)
+	for index, saved in vehicles do
+		if saved.returning then
+			company.fleet[index].trip = company.economy:restoreReturn(saved.returning)
+		end
+	end
+	for index, saved in vehicles do
+		local cart = company.fleet[index]
+		cart.node = saved.node
+		setPaused(cart, saved.paused)
+		if not saved.route then continue end
+		makeMobile(cart)
+		if saved.returning then
+			local route = self.routes[saved.route]
+			local points = returnPath(self:path(route.from, route.links))
+			cart.route = route
+			cart.model:PivotTo(CFrame.lookAt(points[1], points[2]))
+			cart.display:SetAttribute("RouteId", route.id)
+			cart.display:SetAttribute("NextDepartureAt", math.ceil(now + travelDistance(points) / cart.spec.speed))
+			if saved.pending then
+				local nextRoute = self.routes[saved.pending]
+				cart.pending = {route = nextRoute, connector = self:connector(route.from, nextRoute.from)}
+				cart.display:SetAttribute("PendingRouteId", nextRoute.id)
+			end
+			setJourney(cart, "Returning", points)
+		else
+			local route = self.routes[saved.pending or saved.route]
+			if cart.node ~= company.depot then
+				cart.model:PivotTo(CFrame.new(self.region.nodes[cart.node].pos + Vector3.yAxis * 0.2))
+			end
+			self:startRoute(cart, route, self:connector(cart.node, route.from), now)
+		end
+	end
+	company.economy:publish()
+end
+
+function Fleet:snapshot(company)
+	local vehicles = {}
+	for index, cart in company.fleet do
+		local returning
+		if cart.trip and cart.trip.state == "Delivered" then
+			returning = {cost = cart.trip.cost, service = cart.trip.service ~= nil}
+		end
+		vehicles[index] = {
+			kind = cart.kind, node = cart.node, paused = cart.paused == true, returning = returning,
+			route = cart.route and cart.route.id, pending = cart.pending and cart.pending.route.id,
+		}
+	end
+	return vehicles
+end
+
 function Fleet:pause(company, cartId, paused, now)
 	local cart = company.cartsById[cartId]
-	if not cart or not cart.route then return "Select an assigned ox cart." end
+	if not cart or not cart.route then return "Select an assigned vehicle." end
 	if cart.paused == paused then return paused and "Pause already set." or "Cart is already running." end
 	setPaused(cart, paused)
 	if cart.trip or cart.status == "Heading to pickup" then
@@ -229,9 +299,7 @@ function Fleet:assign(company, cartId, routeId, now)
 		cart.display:SetAttribute("PendingRouteId", route.id)
 		return "Reassignment queued for the next pickup yard."
 	end
-	for _, part in cart.model:GetDescendants() do
-		if part:IsA("BasePart") then part.CanCollide = false end
-	end
+	makeMobile(cart)
 	self:startRoute(cart, route, connector, now)
 	return "Cart assigned."
 end
@@ -278,11 +346,9 @@ function Fleet:step(cart, now, dt)
 			cart.company.economy:deliver(cart.trip)
 			cart.cargo:Destroy()
 			cart.cargo = nil
-			local reverse = {}
-			for i = #cart.outbound, 1, -1 do table.insert(reverse, cart.outbound[i]) end
-			setJourney(cart, "Returning", reverse)
+			setJourney(cart, "Returning", returnPath(cart.outbound))
 		end
-	elseif move(cart, self.tuning.cartSpeed * dt) then
+	elseif move(cart, cart.spec.speed * dt) then
 		if status == "Outbound" then
 			cart.phaseEnd = now + self.tuning.unloadingSeconds
 			setStatus(cart, "Unloading")
@@ -300,11 +366,6 @@ function Fleet:step(cart, now, dt)
 			end
 		end
 	end
-end
-
-function Fleet:remove(company)
-	for _, cart in company.fleet do cart.model:Destroy() end
-	company.cartModels:Destroy()
 end
 
 return Fleet

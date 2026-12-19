@@ -9,10 +9,7 @@ local region = require(shared:WaitForChild("Region"))
 local tuning = require(shared:WaitForChild("Tuning"))
 local request = shared:WaitForChild("CompanyRequest")
 local delivery = shared:WaitForChild("FreightDelivered")
-local freight = player:WaitForChild("Freight")
-local contract = freight:WaitForChild("Contract")
-local world = workspace:WaitForChild("LogisticsRegion")
-for id in region.links do world:WaitForChild(id) end
+local milestone = shared:WaitForChild("CompanyMilestone")
 local gui = Instance.new("ScreenGui")
 gui.Name = "Logistics"
 gui.ResetOnSpawn = false
@@ -38,6 +35,27 @@ local function widget(name, label, width, height, position, button)
 	return item
 end
 
+if not player:GetAttribute("CompanyReady") then
+	local loading = widget("LoadingCompany", "", 380, 72, UDim2.fromScale(0.5, 0.5))
+	loading.Size = UDim2.new(0.9, 0, 0, 72)
+	loading.TextWrapped = true
+	Instance.new("UISizeConstraint", loading).MaxSize = Vector2.new(380, 72)
+	local function refreshLoading()
+		loading.Text = player:GetAttribute("CompanyStatus") or "Loading your company…"
+	end
+	local connection = player:GetAttributeChangedSignal("CompanyStatus"):Connect(refreshLoading)
+	refreshLoading()
+	while not player:GetAttribute("CompanyReady") do player:GetAttributeChangedSignal("CompanyReady"):Wait() end
+	connection:Disconnect()
+	loading:Destroy()
+end
+local freight = player:WaitForChild("Freight")
+local contract = freight:WaitForChild("Contract")
+local fleet = player:WaitForChild("Fleet")
+local world = workspace:WaitForChild("LogisticsRegion")
+for id in region.links do world:WaitForChild(id) end
+for id in region.nodes do world:WaitForChild(id) end
+
 local sequence = 0
 local function send(action, target, value)
 	sequence += 1
@@ -57,13 +75,24 @@ local function refresh()
 	hud.Text = string.format("%d credits   |   %s\nRevenue %d  ·  Expenses %d  ·  Est. op. profit %d",
 		balance("Treasury"), player:GetAttribute("Era") or "Ox Cart",
 		balance("GrossRevenue"), balance("OperatingExpenses"), balance("EstimatedOperatingProfit"))
-	if player:GetAttribute("CanRecover") then
+	local status = player:GetAttribute("CompanyStatus")
+	if status then
+		objective.Text = status
+	elseif player:GetAttribute("CanRecover") then
 		objective.Text = "Open Fleet to request a dispatch advance"
 	elseif contract:GetAttribute("Complete") then
-		objective.Text = "Grain service established · Explore or open another route"
+		local delivered = balance("DeliveredUnits")
+		local tech = tuning.horseTechnology
+		if player:GetAttribute("HorseUnlocked") then
+			objective.Text = "Horse Wagon unlocked · Shop in Fleet or develop a town"
+		elseif delivered >= tech.deliveries then
+			objective.Text = "Open Fleet → Technology to review Horse Wagon"
+		else
+			objective.Text = ("Horse Wagon research · %d/%d units delivered"):format(delivered, tech.deliveries)
+		end
 	else
 		local started = false
-		for _, cart in player.Fleet:GetChildren() do
+		for _, cart in fleet:GetChildren() do
 			local routeId = cart:GetAttribute("RouteId")
 			if (routeId == "grain_via_depot" or routeId == "grain_shortcut") and not cart:GetAttribute("PauseRequested") then
 				started = true
@@ -75,11 +104,11 @@ local function refresh()
 			or "Open Fleet and assign a cart to deliver grain"
 	end
 end
-for _,key in {"Treasury","Era","GrossRevenue","OperatingExpenses","EstimatedOperatingProfit","CanRecover"} do
+for _,key in {"Treasury","Era","GrossRevenue","OperatingExpenses","EstimatedOperatingProfit","CanRecover",
+	"CompanyStatus","DeliveredUnits","HorseUnlocked"} do
 	player:GetAttributeChangedSignal(key):Connect(refresh)
 end
 contract.AttributeChanged:Connect(refresh)
-local fleet = player:WaitForChild("Fleet")
 local function watchCart(cart)
 	cart:GetAttributeChangedSignal("RouteId"):Connect(refresh)
 	cart:GetAttributeChangedSignal("PauseRequested"):Connect(refresh)
@@ -104,6 +133,12 @@ local freightToast = widget("FreightToast","",380,48,UDim2.new(0.5,0,0,153))
 freightToast.TextWrapped = true
 freightToast.Visible = false
 freightToast.ZIndex = 11
+local milestoneToast = widget("MilestoneToast", "",380,52,UDim2.new(0.5,0,0,216))
+milestoneToast.BackgroundColor3 = gold
+milestoneToast.TextColor3 = ink
+milestoneToast.TextWrapped = true
+milestoneToast.ZIndex = 12
+milestoneToast.Visible = false
 local fleetToggle = widget("FleetToggle","Fleet",108,44,UDim2.new(1,-66,0,27),true)
 local fleetPanel, refreshFleet = require(script.Parent:WaitForChild("FleetPanel")).mount(
 	gui, player, region, tuning, send, world, freight, {ink = ink, teal = teal, gold = gold}
@@ -120,11 +155,17 @@ fleetToggle.Activated:Connect(function()
 end)
 local feedbackUntil = 0
 local toastUntil = 0
+local milestoneUntil = 0
 local celebrationUntil = 0
 request.OnClientEvent:Connect(function(message)
 	feedback.Text = message
 	feedback.Visible = true
 	feedbackUntil = time() + 4
+end)
+milestone.OnClientEvent:Connect(function(message)
+	milestoneToast.Text = message
+	milestoneToast.Visible = true
+	milestoneUntil = time() + 6
 end)
 delivery.OnClientEvent:Connect(function(quantity, cargo, payment, reward, repaid)
 	if not reward and time() < celebrationUntil then return end
@@ -212,7 +253,14 @@ local function updateSelection()
 		detail.Text = string.format("%s\nBuilding  /  %ds left  /  %ds saved by help",
 			markerData.info, remaining, math.floor(saved + 0.01))
 	elseif not link and freight:FindFirstChild(id) then
-		local lines = {region.nodes[id].name}
+		local title = region.nodes[id].name
+		local site = world[id]
+		if site:GetAttribute("Expanded") then
+			title ..= " · Freight market"
+		elseif id == "rivercross" or id == "kingston" then
+			title ..= (" · %d/%d delivered"):format(site:GetAttribute("DeliveredUnits") or 0, tuning.townGrowthUnits)
+		end
+		local lines = {title}
 		for _, stock in freight[id]:GetChildren() do
 			local kind = stock:GetAttribute("Kind")
 			table.insert(lines, string.format("%s %d/%d %s  ·  +%g/min", kind,
@@ -245,6 +293,12 @@ end
 
 for _, location in freight:GetChildren() do
 	if region.nodes[location.Name] then
+		local site = world[location.Name]
+		for _, key in {"DeliveredUnits", "Expanded"} do
+			site:GetAttributeChangedSignal(key):Connect(function()
+				if selected == location.Name then updateSelection() end
+			end)
+		end
 		for _, stock in location:GetChildren() do
 			stock:GetAttributeChangedSignal("Available"):Connect(function()
 				if selected == location.Name then updateSelection() end
@@ -266,6 +320,7 @@ local function layout()
 	detail.Visible = strategic and (selected ~= nil or not shortView())
 	feedback.Size = UDim2.fromOffset(math.min(380, usableWidth), 36)
 	freightToast.Size = UDim2.fromOffset(math.min(380, usableWidth), 56)
+	milestoneToast.Size = UDim2.fromOffset(math.min(380, usableWidth), 52)
 	toggle.Position = touch and UDim2.fromOffset(66, 114) or UDim2.new(1, -66, 1, -34)
 	fleetToggle.Position = UDim2.new(1, -66, 0, compact and 114 or 27)
 	local panelTop = compact and 140 or (width < 1120 and 96 or 57)
@@ -273,6 +328,7 @@ local function layout()
 	fleetPanel.Size = UDim2.new(0.92, 0, 1, -panelTop - (touch and 65 or 56))
 	feedback.Position = UDim2.new(0.5, 0, 0, compact and 162 or 112)
 	freightToast.Position = UDim2.new(0.5, 0, 0, compact and 210 or 160)
+	milestoneToast.Position = UDim2.new(0.5, 0, 0, compact and 266 or 216)
 	toggle.Text = (strategic and "Explore" or "Map") .. (touch and "" or "  [M]")
 	help.Text = touch and "Drag map to pan" or "WASD  Pan  /  Wheel  Zoom"
 	help.Visible = strategic and not compact
@@ -364,6 +420,7 @@ run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function
 	local camera = workspace.CurrentCamera
 	if feedback.Visible and time() >= feedbackUntil then feedback.Visible = false end
 	if freightToast.Visible and time() >= toastUntil then freightToast.Visible = false end
+	if milestoneToast.Visible and time() >= milestoneUntil then milestoneToast.Visible = false end
 	if fleetPanel.Visible and time() >= nextRefresh then
 		nextRefresh = time() + 0.5
 		refreshFleet()
