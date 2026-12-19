@@ -50,9 +50,12 @@ local function cart(parent, pos)
 	piece("Yoke",0,4.7,-10,5,0.6,1,dark)
 	piece("Head",0,4,-12,2.7,2.5,2,wood)
 	piece("Muzzle",0,3.4,-13,2,1,1,"EAB384")
+	m.WorldPivot = CFrame.new(pos)
 end
 
-return function(region)
+local Landscape = {}
+
+function Landscape.generate(region)
 	if workspace:FindFirstChild("LogisticsRegion") then return end
 	local world = model(workspace,"LogisticsRegion")
 	world.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
@@ -103,8 +106,10 @@ return function(region)
 	end
 	for id,link in region.links do
 		local route = model(world,id)
-		trace(link,route,link.via,link.planned and "FFBE25" or nil)
-		if link.alternate then trace(link,route,link.alternate,"FFF6DF") end
+		route:SetAttribute("State", link.planned and "Available" or "Open")
+		local survey = link.planned and model(route,"SurveyLines") or route
+		trace(link,survey,link.via,link.planned and "FFBE25" or nil)
+		if link.alternate then trace(link,survey,link.alternate,"FFF6DF") end
 	end
 
 	for id,node in region.nodes do
@@ -163,3 +168,60 @@ return function(region)
 		end
 	end
 end
+
+function Landscape.beginRoad(parent, points)
+	local sections = {}
+	for i = 2, #points do
+		local from, to = points[i - 1], points[i]
+		local count = math.ceil((to - from).Magnitude / 14)
+		for j = 1, count do
+			local a, b = from:Lerp(to, (j - 1) / count), from:Lerp(to, j / count)
+			local position = (a + b) / 2
+			local rotation = CFrame.lookAt(position, b).Rotation
+			local part = block(parent, "Surveyed ground", position + V(0, 0.025, 0),
+				V(13, 0.06, (b - a).Magnitude + 0.7), "AC825B", rotation)
+			part.CanCollide = false
+			part.Transparency = 0.55
+			table.insert(sections, part)
+		end
+	end
+	parent.SurveyLines:Destroy()
+	return sections
+end
+
+function Landscape.finishSection(part)
+	part.Name = "Dirt"
+	part.Color = Color3.fromHex("DFA965")
+	part.Size = V(part.Size.X, 0.22, part.Size.Z)
+	part.Transparency = 0
+	part.CanCollide = true
+end
+
+function Landscape.workPost(parent, position)
+	local site = model(parent, "WorkSite")
+	local post = block(site, "WorkPost", position + V(0, 2.25, 0), V(0.7, 4.5, 0.7), wood)
+	block(site, "Flag", position + V(1.2, 4, 0), V(2.5, 1.3, 0.35), "FFBE25")
+	block(site, "ToolCrate", position + V(1.5, 0.6, 1.5), V(2, 1.2, 2), dark)
+	return site, post
+end
+
+function Landscape.loadCargo(cartModel, cargo)
+	local load = model(cartModel, "Cargo")
+	load.WorldPivot = cartModel:GetPivot()
+	for i, offset in {-1.25, 1.25} do
+		local size, color, shape = V(2.3, 2.8, 3.3), "FFE6AC", Enum.PartType.Ball
+		if cargo == "Timber" then
+			size, color, shape = V(5.8, 1.8, 1.8), "B37641", Enum.PartType.Cylinder
+		elseif cargo == "Iron ore" then
+			size, color, shape = V(2.4, 2.3, 2.8), "64748A", Enum.PartType.Block
+		end
+		local localPosition = cargo == "Timber" and V(offset, 3.5, 0) or V(offset, 3.8, 0)
+		local rotation = cargo == "Timber" and CFrame.Angles(0, math.pi / 2, 0) or CFrame.Angles(0, i * 0.28, 0)
+		local cf = cartModel:GetPivot() * CFrame.new(localPosition) * rotation
+		local part = block(load, cargo, cf.Position, size, color, cf.Rotation, shape)
+		part.CanCollide = false
+	end
+	return load
+end
+
+return Landscape

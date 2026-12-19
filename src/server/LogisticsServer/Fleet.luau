@@ -1,0 +1,251 @@
+local Fleet = {}
+Fleet.__index = Fleet
+
+function Fleet.new(region, tuning, world, landscape)
+	local container = Instance.new("Folder")
+	container.Name = "Fleet"
+	container.Parent = world
+
+	local starter = world[region.start.depot].cart_01
+	local template = starter:Clone()
+	local routes = {}
+	for _, route in region.freight do
+		routes[route.id] = route
+	end
+
+	return setmetatable({
+		region = region,
+		tuning = tuning,
+		world = world,
+		landscape = landscape,
+		container = container,
+		starter = starter,
+		template = template,
+		routes = routes,
+	}, Fleet)
+end
+
+function Fleet:initialize(company, player)
+	local folder = Instance.new("Folder")
+	folder.Name = company.id
+	folder.Parent = self.container
+	company.cartModels = folder
+
+	local display = Instance.new("Folder")
+	display.Name = "Fleet"
+	display.Parent = player
+	company.cartDisplay = display
+	self:addCart(company, self.starter)
+	self.starter = nil
+end
+
+function Fleet:addCart(company, existing)
+	local index = #company.fleet + 1
+	local id = string.format("cart_%02d", index)
+	local model = existing or self.template:Clone()
+	model.Name = id
+	if not existing then
+		local depot = self.region.nodes[company.depot].pos
+		model:PivotTo(CFrame.new(depot + Vector3.new(6 - (index - 1) * 11, 0, 5)))
+		model.Parent = company.cartModels
+	end
+
+	local display = Instance.new("Folder")
+	display.Name = id
+	display:SetAttribute("Number", index)
+	display:SetAttribute("Status", "Idle")
+	display.Parent = company.cartDisplay
+
+	local cart = {model = model, display = display, status = "Idle", node = company.depot}
+	table.insert(company.fleet, cart)
+	company.cartsById[id] = cart
+end
+
+function Fleet:isOpen(linkId)
+	return self.world[linkId]:GetAttribute("State") == "Open"
+end
+
+-- Find a road-only approach from the cart's current junction to the loading yard.
+function Fleet:connector(from, to)
+	local queue = {{node = from, links = {}}}
+	local visited = {[from] = true}
+	local ids = {}
+	for id in self.region.links do
+		table.insert(ids, id)
+	end
+	table.sort(ids)
+
+	local head = 1
+	while queue[head] do
+		local current = queue[head]
+		head += 1
+		if current.node == to then return current.links end
+		for _, id in ids do
+			local link = self.region.links[id]
+			local nextNode = if link.from == current.node then link.to
+				elseif link.to == current.node then link.from else nil
+			if nextNode and not visited[nextNode] and self:isOpen(id) then
+				local links = table.clone(current.links)
+				table.insert(links, id)
+				visited[nextNode] = true
+				table.insert(queue, {node = nextNode, links = links})
+			end
+		end
+	end
+	return nil
+end
+
+function Fleet:path(from, ids)
+	local nodes = self.region.nodes
+	local points = {nodes[from].pos}
+	local node = from
+	for _, id in ids do
+		local link = self.region.links[id]
+		if link.from == node then
+			for _, point in link.via do table.insert(points, point) end
+			node = link.to
+		else
+			for i = #link.via, 1, -1 do table.insert(points, link.via[i]) end
+			node = link.from
+		end
+		table.insert(points, nodes[node].pos)
+	end
+	for i, point in points do
+		points[i] = point + Vector3.yAxis * 0.2
+	end
+	return points
+end
+
+local function setStatus(cart, status)
+	cart.status = status
+	cart.display:SetAttribute("Status", status)
+end
+
+local function setJourney(cart, status, points)
+	cart.points = points
+	cart.nextPoint = 2
+	setStatus(cart, status)
+end
+
+local function placeCargo(cart, fraction)
+	local side = (1 - fraction) * 5
+	local lift = math.sin(fraction * math.pi) * 1.4 - (1 - fraction) * 1.5
+	cart.cargo:PivotTo(cart.model:GetPivot() * CFrame.new(side, lift, 0))
+end
+
+function Fleet:beginLoading(cart, now)
+	cart.cargo = self.landscape.loadCargo(cart.model, cart.route.cargo)
+	placeCargo(cart, 0)
+	cart.phaseEnd = now + self.tuning.loadingSeconds
+	setStatus(cart, "Loading")
+end
+
+function Fleet:startRoute(cart, route, connector, now)
+	cart.route = route
+	cart.pending = nil
+	cart.display:SetAttribute("PendingRouteId", nil)
+	cart.display:SetAttribute("RouteId", route.id)
+	if cart.node == route.from then
+		self:beginLoading(cart, now)
+		return
+	end
+
+	local approach = self:path(cart.node, connector)
+	if (cart.model:GetPivot().Position - approach[1]).Magnitude > 0.05 then
+		table.insert(approach, 1, cart.model:GetPivot().Position)
+	end
+	setJourney(cart, "Heading to pickup", approach)
+end
+
+function Fleet:assign(company, cartId, routeId, now)
+	local cart, route = company.cartsById[cartId], self.routes[routeId]
+	if not cart or not route then return "Select a valid cart and freight route." end
+	for _, id in route.links do
+		if not self:isOpen(id) then return "This route needs a completed road." end
+	end
+	local from = if cart.route then cart.route.from else cart.node
+	local connector = self:connector(from, route.from)
+	if not connector then return "The cart cannot reach this route on open roads." end
+
+	if cart.route == route then
+		if cart.pending then
+			cart.pending = nil
+			cart.display:SetAttribute("PendingRouteId", nil)
+		end
+		return "Cart is assigned to this route."
+	end
+	if cart.route then
+		cart.pending = {route = route, connector = connector}
+		cart.display:SetAttribute("PendingRouteId", route.id)
+		return "Reassignment queued for after the current round trip."
+	end
+	for _, part in cart.model:GetDescendants() do
+		if part:IsA("BasePart") then part.CanCollide = false end
+	end
+	self:startRoute(cart, route, connector, now)
+	return "Cart assigned."
+end
+
+local function move(cart, distance)
+	local position = cart.model:GetPivot().Position
+	while cart.nextPoint <= #cart.points and distance > 0 do
+		local target = cart.points[cart.nextPoint]
+		local delta = target - position
+		local length = delta.Magnitude
+		if length > 0.001 then
+			local direction = delta.Unit
+			local step = math.min(length, distance)
+			position += direction * step
+			cart.model:PivotTo(CFrame.lookAt(position, position + direction))
+			distance -= step
+		end
+		if length > 0.001 and (target - position).Magnitude > 0.001 then
+			break
+		end
+		cart.nextPoint += 1
+	end
+	return cart.nextPoint > #cart.points
+end
+
+function Fleet:step(cart, now, dt)
+	local status, route = cart.status, cart.route
+	if status == "Idle" then return end
+	if status == "Loading" then
+		local fraction = math.clamp(1 - (cart.phaseEnd - now) / self.tuning.loadingSeconds, 0, 1)
+		placeCargo(cart, fraction)
+		if fraction == 1 then
+			cart.outbound = self:path(route.from, route.links)
+			setJourney(cart, "Outbound", cart.outbound)
+		end
+	elseif status == "Unloading" then
+		local fraction = math.clamp((cart.phaseEnd - now) / self.tuning.unloadingSeconds, 0, 1)
+		placeCargo(cart, fraction)
+		if fraction == 0 then
+			cart.cargo:Destroy()
+			cart.cargo = nil
+			local reverse = {}
+			for i = #cart.outbound, 1, -1 do table.insert(reverse, cart.outbound[i]) end
+			setJourney(cart, "Returning", reverse)
+		end
+	elseif move(cart, self.tuning.cartSpeed * dt) then
+		if status == "Outbound" then
+			cart.phaseEnd = now + self.tuning.unloadingSeconds
+			setStatus(cart, "Unloading")
+		else
+			cart.node = route.from
+			if status == "Returning" and cart.pending then
+				local nextJob = cart.pending
+				self:startRoute(cart, nextJob.route, nextJob.connector, now)
+			else
+				self:beginLoading(cart, now)
+			end
+		end
+	end
+end
+
+function Fleet:remove(company)
+	for _, cart in company.fleet do cart.model:Destroy() end
+	company.cartModels:Destroy()
+end
+
+return Fleet

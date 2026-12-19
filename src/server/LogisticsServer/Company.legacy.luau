@@ -1,6 +1,18 @@
 local Players = game:GetService("Players")
-local region = require(game.ReplicatedStorage.LogisticsShared:WaitForChild("Region"))
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local shared = ReplicatedStorage:WaitForChild("LogisticsShared")
+local region = require(shared:WaitForChild("Region"))
+local tuning = require(shared:WaitForChild("Tuning"))
+local landscape = require(script.Parent:WaitForChild("Landscape"))
+local Fleet = require(script.Parent:WaitForChild("Fleet"))
+
+landscape.generate(region)
+local world = workspace.LogisticsRegion
+local fleet = Fleet.new(region, tuning, world, landscape)
 local companies = {}
+local projects = {}
 
 local function initialize(player)
 	if companies[player] then return end
@@ -9,22 +21,141 @@ local function initialize(player)
 		id = "company_" .. player.UserId,
 		ownerId = player.UserId,
 		credits = start.credits,
-		era = start.era,
 		depot = start.depot,
-		fleet = {{id = "cart_01", kind = "Ox Cart"}},
+		fleet = {},
+		cartsById = {},
+		nextRequest = 0,
 	}
 	companies[player] = company
-	-- Replicate a display snapshot only. No client financial requests.
+	fleet:initialize(company, player)
 	player:SetAttribute("CompanyId", company.id)
 	player:SetAttribute("Treasury", company.credits)
-	player:SetAttribute("Era", company.era)
+	player:SetAttribute("Era", start.era)
 	player:SetAttribute("FleetCount", #company.fleet)
 end
 
+local function spend(player, company, cost)
+	company.credits -= cost
+	player:SetAttribute("Treasury", company.credits)
+end
+
+local function commission(player, company, id, now)
+	local link = region.links[id]
+	if not link or not link.planned then return "Select an available road corridor." end
+	local road = world[id]
+	if road:GetAttribute("State") ~= "Available" then return "This road has already been commissioned." end
+	if company.credits < tuning.roadCost then return "Not enough credits to commission this road." end
+
+	local points = fleet:path(link.from, {id})
+	-- The routing path rides just above the surface. Construction uses the ground alignment.
+	for i, point in points do points[i] = point - Vector3.yAxis * 0.2 end
+	local sections = landscape.beginRoad(road, points)
+	local direction = (points[3] - points[2]).Unit
+	local site, post = landscape.workPost(road, points[2] + direction:Cross(Vector3.yAxis) * 8)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Help build"
+	prompt.ObjectText = "Road works"
+	prompt.HoldDuration = 0.45
+	prompt.MaxActivationDistance = tuning.assistRange
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = post
+
+	local project = {
+		road = road, ownerId = company.ownerId, sections = sections, paved = 0, site = site,
+		started = now, finish = now + tuning.roadBuildSeconds, saved = 0, nextAssist = now,
+	}
+	projects[id] = project
+	road:SetAttribute("FinishAt", project.finish)
+	road:SetAttribute("SavedSeconds", 0)
+	road:SetAttribute("State", "Building")
+	spend(player, company, tuning.roadCost)
+
+	prompt.Triggered:Connect(function(worker)
+		local workerCompany = companies[worker]
+		if not workerCompany or workerCompany.ownerId ~= project.ownerId or projects[id] ~= project then return end
+		local character = worker.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not root or not humanoid or humanoid.Health <= 0 then return end
+		if (root.Position - post.Position).Magnitude > tuning.assistRange then return end
+
+		local time = workspace:GetServerTimeNow()
+		if time < project.nextAssist or time >= project.finish then return end
+		local cap = tuning.roadBuildSeconds * tuning.maxAssistFraction
+		local saved = math.min(tuning.assistSeconds, cap - project.saved, project.finish - time)
+		if saved <= 0 then return end
+
+		project.nextAssist = time + tuning.assistCooldown
+		project.saved += saved
+		project.finish -= saved
+		road:SetAttribute("FinishAt", project.finish)
+		road:SetAttribute("SavedSeconds", project.saved)
+		if project.saved >= cap then prompt.Enabled = false end
+	end)
+
+	return "Road construction commissioned."
+end
+
+local request = Instance.new("RemoteEvent")
+request.Name = "CompanyRequest"
+request.OnServerEvent:Connect(function(player, action, target, routeId)
+	local company = companies[player]
+	if not company or company.ownerId ~= player.UserId then return end
+	local now = workspace:GetServerTimeNow()
+	if now < company.nextRequest then return end
+	company.nextRequest = now + 0.2
+
+	local message
+	if action == "Commission" and type(target) == "string" then
+		message = commission(player, company, target, now)
+	elseif action == "BuyCart" then
+		if company.credits < tuning.cartCost then
+			message = "Not enough credits to buy an ox cart."
+		else
+			fleet:addCart(company)
+			spend(player, company, tuning.cartCost)
+			player:SetAttribute("FleetCount", #company.fleet)
+			message = "Ox cart purchased."
+		end
+	elseif action == "Assign" and type(target) == "string" and type(routeId) == "string" then
+		message = fleet:assign(company, target, routeId, now)
+	else
+		message = "Invalid company request."
+	end
+	request:FireClient(player, message)
+end)
+
 Players.PlayerAdded:Connect(initialize)
 Players.PlayerRemoving:Connect(function(player)
-	companies[player] = nil
+	local company = companies[player]
+	if company then
+		fleet:remove(company)
+		companies[player] = nil
+	end
 end)
 for _, player in Players:GetPlayers() do initialize(player) end
+request.Parent = shared
 
-require(script.Parent:WaitForChild("Landscape"))(region)
+local elapsed = 0
+RunService.Heartbeat:Connect(function(dt)
+	elapsed += dt
+	if elapsed < 0.05 then return end
+	local now = workspace:GetServerTimeNow()
+	for id, project in projects do
+		local progress = math.clamp(1 - (project.finish - now) / tuning.roadBuildSeconds, 0, 1)
+		local sectionCount = math.floor(progress * #project.sections)
+		for i = project.paved + 1, sectionCount do
+			landscape.finishSection(project.sections[i])
+		end
+		project.paved = sectionCount
+		if now >= project.finish then
+			project.site:Destroy()
+			project.road:SetAttribute("State", "Open")
+			projects[id] = nil
+		end
+	end
+	for _, company in companies do
+		for _, cart in company.fleet do fleet:step(cart, now, elapsed) end
+	end
+	elapsed = 0
+end)

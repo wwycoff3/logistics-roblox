@@ -3,7 +3,12 @@ local input = game:GetService("UserInputService")
 local actions = game:GetService("ContextActionService")
 local run = game:GetService("RunService")
 local player = Players.LocalPlayer
-local region = require(game.ReplicatedStorage.LogisticsShared:WaitForChild("Region"))
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShared")
+local region = require(shared:WaitForChild("Region"))
+local tuning = require(shared:WaitForChild("Tuning"))
+local request = shared:WaitForChild("CompanyRequest")
+local world = workspace:WaitForChild("LogisticsRegion")
+for id in region.links do world:WaitForChild(id) end
 local gui = Instance.new("ScreenGui")
 gui.Name = "Logistics"
 gui.ResetOnSpawn = false
@@ -41,8 +46,28 @@ end
 refresh()
 
 local toggle = widget("Mode","Map  [M]",124,42,UDim2.new(1,-76,1,-34),true)
-local detail = widget("Selection","",440,40,UDim2.new(0.5,0,1,-78))
+local detail = widget("Selection","",482,48,UDim2.new(0.5,0,1,-82))
+detail.TextWrapped = true
 local help = widget("Controls","WASD   Pan     /     Wheel   Zoom     /     Click a marker",408,34,UDim2.new(0.5,0,1,-33))
+local commission = widget("Commission","Commission road",164,36,UDim2.new(0.5,0,1,-132),true)
+commission.Visible = false
+local feedback = widget("CompanyMessage","",380,36,UDim2.new(0.5,0,0,73))
+feedback.TextWrapped = true
+feedback.Visible = false
+local fleetToggle = widget("FleetToggle","Fleet",108,38,UDim2.new(1,-68,0,27),true)
+local fleetPanel = require(script.Parent:WaitForChild("FleetPanel")).mount(
+	gui, player, region, tuning, request, world, {ink = ink, teal = teal, gold = gold}
+)
+fleetToggle.Activated:Connect(function()
+	fleetPanel.Visible = not fleetPanel.Visible
+	fleetToggle.Text = fleetPanel.Visible and "Close fleet" or "Fleet"
+end)
+local feedbackUntil = 0
+request.OnClientEvent:Connect(function(message)
+	feedback.Text = message
+	feedback.Visible = true
+	feedbackUntil = time() + 4
+end)
 local markers = {}
 local selected
 local strategic = false
@@ -50,6 +75,66 @@ local center = Vector3.new(0,10,0)
 local height = 500
 local previous
 local keys = Enum.KeyCode
+local preview = Instance.new("Folder")
+preview.Name = "RoadPreview"
+local previewId
+
+local function showPreview(id)
+	if previewId == id then return end
+	previewId = id
+	preview:ClearAllChildren()
+	preview.Parent = id and workspace or nil
+	if not id then return end
+
+	local link = region.links[id]
+	local points = table.clone(link.via)
+	table.insert(points, region.nodes[link.to].pos)
+	local from = region.nodes[link.from].pos
+	for _, to in points do
+		local part = Instance.new("Part")
+		part.Name = "ProposedRoad"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Material = Enum.Material.SmoothPlastic
+		part.Color = gold
+		part.Transparency = 0.44
+		part.Size = Vector3.new(13, 0.12, (to - from).Magnitude + 1)
+		local midpoint = (from + to) / 2 + Vector3.yAxis * 0.36
+		part.CFrame = CFrame.lookAt(midpoint, to + Vector3.yAxis * 0.36)
+		part.Parent = preview
+		from = to
+	end
+end
+
+local function updateSelection()
+	local id = strategic and selected or nil
+	local link = id and region.links[id]
+	local planned = link and link.planned
+	local state = planned and world[id]:GetAttribute("State")
+	commission.Visible = state == "Available"
+	showPreview(state == "Available" and id or nil)
+	if not id then return end
+
+	local markerData = markers[id]
+	if state == "Available" then
+		detail.Text = string.format("%s\nGold alignment  /  %d credits  /  %d seconds",
+			markerData.info, tuning.roadCost, tuning.roadBuildSeconds)
+	elseif state == "Building" then
+		local remaining = math.max(0, math.ceil((world[id]:GetAttribute("FinishAt") or 0) - workspace:GetServerTimeNow()))
+		local saved = world[id]:GetAttribute("SavedSeconds") or 0
+		detail.Text = string.format("%s\nBuilding  /  %ds left  /  %ds saved by help",
+			markerData.info, remaining, math.floor(saved + 0.01))
+	else
+		detail.Text = markerData.info .. (link and "  /  Open" or "")
+	end
+end
+
+commission.Activated:Connect(function()
+	if strategic and commission.Visible then request:FireServer("Commission", selected) end
+end)
 
 local function marker(id,pos,label,info,route)
 	local item = widget(id,label,route and 76 or 174,route and 30 or 44,UDim2.new(),true)
@@ -59,10 +144,10 @@ local function marker(id,pos,label,info,route)
 	item.Activated:Connect(function()
 		if strategic then
 			selected = id
-			detail.Text = info
+			updateSelection()
 		end
 	end)
-	markers[id] = {item=item,pos=pos,route=route}
+	markers[id] = {item=item,pos=pos,route=route,info=info}
 end
 for id,node in region.nodes do
 	marker(id,node.pos+Vector3.yAxis*14,node.name.."\n"..node.role,node.name.."  /  "..node.role,false)
@@ -71,8 +156,17 @@ for id,link in region.links do
 	local endpoints = region.nodes[link.from].name.."  -  "..region.nodes[link.to].name
 	local pos = link.via[1]
 	if link.bridgeSegment then pos = link.via[2]:Lerp(link.via[3],0.5) end
-	marker(id,pos,link.planned and "Future" or (link.bridgeSegment and "Bridge" or "Road"),
-		endpoints..(link.planned and "  /  Planned" or "  /  Open"),true)
+	local label = link.planned and "Build road" or (link.bridgeSegment and "Bridge" or "Road")
+	marker(id,pos,label,endpoints,true)
+	if link.planned then
+		world[id]:GetAttributeChangedSignal("State"):Connect(function()
+			local state = world[id]:GetAttribute("State")
+			markers[id].item.Text = if state == "Open" then "Road" elseif state == "Building" then "Building" else label
+			updateSelection()
+		end)
+		local state = world[id]:GetAttribute("State")
+		markers[id].item.Text = if state == "Open" then "Road" elseif state == "Building" then "Building" else label
+	end
 end
 
 local function setMode(enabled)
@@ -82,7 +176,7 @@ local function setMode(enabled)
 	help.Visible = enabled
 	detail.Visible = enabled
 	if enabled then
-		detail.Text = "Future road     /     Gold: main     •     White: alternate"
+		detail.Text = "Select a road or location     /     Gold: buildable     /     White: surveyed alternate"
 		selected = nil
 		previous = {camera.CFrame,camera.Focus,camera.CameraType}
 		center = Vector3.new(0,10,0)
@@ -97,6 +191,7 @@ local function setMode(enabled)
 		camera.Focus = previous[2]
 		camera.CameraType = previous[3]
 	end
+	updateSelection()
 end
 
 setMode(false)
@@ -114,7 +209,11 @@ local function held(key)
 end
 run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function(dt)
 	local camera = workspace.CurrentCamera
+	if feedback.Visible and time() >= feedbackUntil then feedback.Visible = false end
 	if strategic then
+		if selected and region.links[selected] and world[selected]:GetAttribute("State") == "Building" then
+			updateSelection()
+		end
 		if not input:GetFocusedTextBox() then
 			local move = Vector3.new(held(keys.D)-held(keys.A),0,held(keys.S)-held(keys.W))
 			center += move * height * dt * 0.65
@@ -131,7 +230,8 @@ run:BindToRenderStep("LogisticsView",Enum.RenderPriority.Camera.Value+1,function
 		item.AutoButtonColor = strategic
 		item.Position = UDim2.fromOffset(point.X,point.Y)
 		local active = strategic and selected==id
-		item.BackgroundColor3 = (active or id=="grain") and gold or (m.route and ink or teal)
-		item.TextColor3 = (active or id=="grain") and ink or Color3.new(1,1,1)
+		local buildable = m.route and world[id]:GetAttribute("State") ~= "Open"
+		item.BackgroundColor3 = (active or buildable) and gold or (m.route and ink or teal)
+		item.TextColor3 = (active or buildable) and ink or Color3.new(1,1,1)
 	end
 end)

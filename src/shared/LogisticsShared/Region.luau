@@ -23,4 +23,10 @@ return {
 		grain = {from = "farm", to = "rivercross", via = {point(-242, -20)},
 			alternate = {point(-185, 5)}, planned = true},
 	},
+	freight = {
+		{id = "grain_shortcut", cargo = "Grain", from = "farm", to = "rivercross", links = {"grain"}},
+		{id = "grain_via_depot", cargo = "Grain", from = "farm", to = "rivercross", links = {"west", "north"}, viaDepot = true},
+		{id = "timber_to_kingston", cargo = "Timber", from = "mill", to = "kingston", links = {"south", "north", "crossing"}},
+		{id = "ore_to_kingston", cargo = "Iron ore", from = "mine", to = "kingston", links = {"east"}},
+	},
 }
