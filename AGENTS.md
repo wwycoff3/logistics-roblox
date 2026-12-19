@@ -32,6 +32,8 @@ Have QA independently run or verify high-risk acceptance checks. Route visual ch
 7. Run the relevant broader suite and independently verify sensitive invariants. Escalate complex or repeated unexplained failures to architect with a reproduction, evidence, and suspected boundary.
 8. Document remaining manual and physical-device checks, then write the checkpoint completion record with scope, tests and known limits.
 
+If a reliable usage signal shows the session is near its limit, finish the current safe increment and record the resume point. After interruption, inspect Git history, the current diff, PROGRESS.md and the last test results before resuming.
+
 ## Persistence and security
 
 - Preserve server ownership, request validation, text filtering, lease checks and idempotent settlement.

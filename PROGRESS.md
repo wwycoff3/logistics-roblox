@@ -4,7 +4,7 @@
 
 E.4 builds on E.3 commit `5371b12`. The E.3 baseline passed 29/29 tests again in private Studio with in-memory saves. E.3 human acceptance and physical mobile retesting remain pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
 
-The E.4 server foundations and six new cases passed 35/35 in the first regression run. Client integration and final verification are in progress. Resume by syncing the E.4 source and `CheckpointE4_Test` to private Studio, running the full suite, and checking map, objectives, dialogue and travel in Play with cloud saves disabled.
+E.4 gameplay is committed as `f58f9bd` and synced to private Studio. Final regression passed **35/35**. Studio verified town discovery, travel, dialogue leads, introductory delivery and service, isolated cloud rejoin and authorized reset. Original Studio settings were restored. See the [E.4 validation record](docs/Checkpoint-E4.md#validation).
 
 ## Development workflow
 
@@ -15,6 +15,6 @@ The E.4 server foundations and six new cases passed 35/35 in the first regressio
 
 ## Remaining checks
 
-- Run physical desktop and mobile product-owner acceptance for E.3. Use the existing checklist and keep human evidence separate from Studio results.
+- Run product-owner acceptance for E.4 on desktop and physical mobile. Use the [E.4 checklist](docs/Checkpoint-E4.md#manual-playtest-checklist). Check newcomer pacing, direct world visuals and touch dialogue. Studio's desktop capture appeared dark after leaving the map and did not establish the cause.
 - Run live purchase eligibility and request replay, real text filtering, cloud rejoin and reset when those systems change. The detached runner does not automate those entry points.
 - Start the next increment from the instructions in [AGENTS.md](AGENTS.md). Record the commit or dirty paths, targeted checks, and exact resume action here before pausing. Run the [full suite](TESTING.md#unit-and-simulation-tests) before checkpoint handoff.

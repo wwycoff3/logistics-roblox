@@ -16,6 +16,7 @@ These run independently of Codex. All test files are ModuleScripts. In Studio, c
 |---|---|---:|
 | E.2 Git baseline | The E.2 revision of `CheckpointE2_Test` with its inline fixture | 14 |
 | E.3 working source | `CheckpointE2_Test`, `CheckpointE3_Test`, `PersistenceCompanion_Test` | 29 |
+| E.4 source | E.3 case modules plus `CheckpointE4_Test` | 35 |
 
 The companion suite depends on E.3 game modules. Use the E.2 file from the E.2 source revision for a clean E.2 checkout. Keep fixtures outside `Cases`.
 
