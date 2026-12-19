@@ -1,148 +1,157 @@
 local Dispatch = {}
 Dispatch.__index = Dispatch
 
-function Dispatch.new(gui, player, region, world, tuning, colors, send, navigate)
-	local self = setmetatable({player = player, region = region, world = world, tuning = tuning,
-		send = send, navigate = navigate, colors = colors, vehicleRows = {}}, Dispatch)
-	local panel = Instance.new("Frame")
-	panel.Name = "DispatchBoard"
-	panel.AnchorPoint = Vector2.new(0.5, 0)
-	panel.Position = UDim2.new(0.5, 0, 0, 106)
-	panel.Size = UDim2.new(0.92, 0, 1, -121)
-	panel.BackgroundColor3 = colors.ink
-	panel.ZIndex = 13
-	panel.Visible = false
-	panel.Parent = gui
-	Instance.new("UICorner", panel)
-	Instance.new("UISizeConstraint", panel).MaxSize = Vector2.new(424, 560)
-	self.panel = panel
-
-	local scroll = Instance.new("ScrollingFrame")
-	scroll.Name = "DispatchList"
-	scroll.Position = UDim2.fromOffset(8, 7)
-	scroll.Size = UDim2.new(1, -16, 1, -14)
-	scroll.CanvasSize = UDim2.new()
-	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	scroll.ScrollBarThickness = 4
-	scroll.BackgroundTransparency = 1
-	scroll.BorderSizePixel = 0
-	scroll.ZIndex = 14
-	scroll.Parent = panel
-	self.scroll = scroll
-	local list = Instance.new("UIListLayout", scroll)
-	list.Padding = UDim.new(0, 4)
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-
-	self:row("CloseDispatch", "Close dispatch", 1, function() self:close() end)
-	self.heading = self:row("CompanyHeading", "", 2)
-	self.summary = self:row("ServiceSummary", "", 3)
-	self:row("StrategicMap", "Strategic map", 4, function() navigate("map") end)
-	self:row("Fleet", "Fleet and freight estimates", 5, function() navigate("fleet") end)
-	self:row("Rivercross", "Travel to Rivercross", 6, function() navigate("travel", "rivercross") end)
-	self:row("Kingston", "Travel to Kingston", 7, function() navigate("travel", "kingston") end)
-	self:row("Road", "Inspect grain road", 8, function() navigate("road", "grain") end)
-	self.details = self:row("Inspection", "", 9)
-	self.travel = self:row("VisitVehicle", "Travel and ride from HQ", 10, function()
-		if self.selected then navigate("travel", self.selected.Name) end
-	end)
-	self.repair = self:row("RepairVehicle", ("Accelerate repair · %d credits"):format(tuning.disruption.price), 11, function()
-		if self.selected then send("Repair", self.selected.Name) end
-	end)
-	self.nameTarget = self:row("NameTarget", "Rename company", 12, function()
-		self.renameCompany = not self.renameCompany
-		self:refresh()
-	end)
-	local name = self:row("NameInput", "", 13, nil, "TextBox")
-	name.PlaceholderText = "Enter a name"
-	name.ClearTextOnFocus = false
-	name.BackgroundTransparency = 0
-	self.nameInput = name
-	self:row("SubmitName", "Save name", 14, function()
-		send("Rename", not self.renameCompany and self.selected and self.selected.Name or "company", name.Text)
-		name.Text = ""
-	end)
-	self:refresh()
-	return self
+local function project(pos)
+	return Vector2.new((pos.X+365)/720,(pos.Z+210)/425)
 end
 
-function Dispatch:row(name, text, order, action, class)
-	local control = Instance.new(class or (action and "TextButton" or "TextLabel"))
-	control.Name = name
-	control.Text = text
-	control.LayoutOrder = order
-	control.Size = UDim2.new(1, -6, 0, 46)
-	control.Font = Enum.Font.GothamBold
-	control.TextSize = 14
-	control.TextWrapped = true
-	control.TextColor3 = Color3.new(1, 1, 1)
-	control.BackgroundColor3 = self.colors.teal
-	control.BackgroundTransparency = action and 0 or 1
-	control.ZIndex = 15
-	control.Parent = self.scroll
-	Instance.new("UICorner", control)
-	if action then control.Activated:Connect(action) end
-	return control
+local function pin(ctx,map,label,pos,page,id)
+	local item = Instance.new("TextButton")
+	item.Name, item.Text = id,label
+	item.Size = UDim2.fromOffset(30,30)
+	item.AnchorPoint = Vector2.new(0.5,0.5)
+	item.Position = UDim2.fromScale(pos.X,pos.Y)
+	item.TextSize, item.Font = 12,Enum.Font.GothamBold
+	item.BackgroundColor3, item.TextColor3 = ctx.teal,Color3.new(1,1,1)
+	item.ZIndex, item.Parent = 3,map
+	Instance.new("UICorner",item)
+	item.Activated:Connect(function() ctx.open(page,id) end)
+	return item
 end
 
-function Dispatch:close()
-	self.nameInput:ReleaseFocus()
-	self.panel.Visible = false
+local function makeMap(ctx,parent)
+	local map = Instance.new("Frame")
+	map.Name, map.LayoutOrder = "OperationsMap",2
+	map.Size, map.BackgroundColor3 = UDim2.new(1,-7,0,180),Color3.fromHex("EBD9A8")
+	map.Parent = parent
+	Instance.new("UICorner",map)
+	local river = Instance.new("Frame")
+	river.BorderSizePixel = 0
+	river.Size,river.Position = UDim2.fromScale(30/720,1),UDim2.fromScale(455/720,0)
+	river.BackgroundColor3, river.Parent = Color3.fromHex("4F9EB9"),map
+	local labels = {depot="HQ",rivercross="RC",kingston="K",mill="M",mine="I",farm="F"}
+	for id,node in ctx.region.nodes do pin(ctx,map,labels[id],project(node.pos),"Map",id) end
+	return {frame = map, links = {}, dots = {}}
 end
 
-function Dispatch:open(vehicleId)
-	self.selected = vehicleId and self.player.Fleet:FindFirstChild(vehicleId) or nil
-	self.renameCompany = false
-	self.panel.Visible = true
-	self.scroll.CanvasPosition = Vector2.zero
-	self:refresh()
-end
-
-function Dispatch:refresh()
-	local player, world = self.player, self.world
-	self.heading.Text = (player:GetAttribute("CompanyName") or self.tuning.defaultCompanyName) .. " · Dispatch"
-	local service = player.Freight:FindFirstChild("StarterService")
-	local road = world.grain:GetAttribute("State")
-	local opportunity = world.kingston:GetAttribute("Expanded") and "New grain market in Kingston" or "Grow Kingston to open its grain market"
-	self.summary.Text = (service and "Grain service established" or "Opportunity: first grain contract")
-		.. " · Road " .. string.lower(road) .. "\n" .. opportunity
-	for _, cart in player.Fleet:GetChildren() do
-		local name = cart:GetAttribute("Callsign")
-		local status = cart:GetAttribute("Status")
-		local row = self.vehicleRows[cart]
-		if not row then
-			row = self:row(cart.Name, "", 100 + cart:GetAttribute("Number"), function()
-				self.selected = cart
-				self.renameCompany = false
-				self.scroll.CanvasPosition = Vector2.zero
-				self:refresh()
-			end)
-			self.vehicleRows[cart] = row
+local function update(ctx,board)
+	for id,link in ctx.region.links do
+		local road = ctx.world[id]
+		local alignment = road:GetAttribute("Alignment") or "direct"
+		local parts = board.links[id]
+		if not parts or parts.alignment ~= alignment then
+			if parts then for _,line in parts.lines do line.part:Destroy() end end
+			parts = {alignment = alignment,lines = {}}
+			board.links[id] = parts
+			local points = table.clone(alignment == "western" and link.alternate or link.via)
+			table.insert(points,ctx.region.nodes[link.to].pos)
+			local a = project(ctx.region.nodes[link.from].pos)
+			for _,pos in points do
+				local b = project(pos)
+				local line = Instance.new("Frame")
+				line.AnchorPoint, line.BorderSizePixel = Vector2.new(0.5,0.5),0
+				line.Position = UDim2.fromScale((a.X+b.X)/2,(a.Y+b.Y)/2)
+				line.Parent = board.frame
+				table.insert(parts.lines,{part=line,delta=b-a})
+				a = b
+			end
 		end
-		local routeName = cart:GetAttribute("RouteId")
-		local route = routeName and self:routeLabel(routeName) or "Unassigned"
-		row.Text = (name or cart.Name) .. " · " .. status .. "\n" .. route
-	end
-	local selected = self.selected
-	local status = selected and selected:GetAttribute("Status")
-	self.details.Visible = selected ~= nil
-	if selected then
-		self.details.Text = self.vehicleRows[selected].Text
-		local resume = selected:GetAttribute("RepairUntil")
-		if resume then self.details.Text ..= (" · %ds"):format(math.max(0, resume - workspace:GetServerTimeNow())) end
-	end
-	self.travel.Visible = selected ~= nil and status ~= "Idle" and status ~= "Paused"
-	self.repair.Visible = status == "Disrupted"
-	self.nameTarget.Text = selected and (self.renameCompany and "Naming company · Switch to vehicle" or "Naming vehicle · Switch to company")
-		or "Rename company"
-end
-
-function Dispatch:routeLabel(routeId)
-	for _, route in self.region.freight do
-		if route.id == routeId then
-			return route.cargo .. " to " .. self.region.nodes[route.to].name
+		for _,segment in parts.lines do
+			local line = segment.part
+			local delta = segment.delta * board.frame.AbsoluteSize
+			line.Size = UDim2.fromOffset(delta.Magnitude+1,road:GetAttribute("Quality") == "graded" and 6 or 3)
+			line.Rotation = math.deg(math.atan2(delta.Y,delta.X))
+			line.BackgroundColor3 = road:GetAttribute("State") == "Building" and Color3.fromHex("C15928")
+				or (road:GetAttribute("Assigned") or 0) > 0 and ctx.teal or Color3.fromHex("95714E")
 		end
 	end
-	return "Unassigned"
+	for cart,asset in ctx.assets do
+		local point = project(asset:GetPivot().Position)
+		local dot = board.dots[cart]
+		if not dot then
+			dot = pin(ctx,board.frame,"",point,"Vehicles",cart.Name)
+			dot.Size, dot.ZIndex = UDim2.fromOffset(18,18),4
+			board.dots[cart] = dot
+		end
+		dot.Text = tostring(cart:GetAttribute("Number"))
+		dot.BackgroundColor3 = cart:GetAttribute("Status") == "Disrupted" and Color3.fromHex("BB412D") or ctx.ink
+		-- Offset markers at yards so the place pins remain tappable.
+		local offset = 0
+		for _,node in ctx.region.nodes do
+			local delta = (point-project(node.pos))*board.frame.AbsoluteSize
+			if delta.Magnitude < 20 then
+				offset = (point.Y > 0.82 and -1 or 1)*(20-delta.Magnitude)
+				break
+			end
+		end
+		dot.Position = UDim2.new(point.X,0,point.Y,offset)
+	end
+end
+
+function Dispatch.new(ctx,scroll)
+	local board = makeMap(ctx,scroll)
+	local panel = Instance.new("SurfaceGui")
+	panel.Name, panel.Face = "Operations",Enum.NormalId.Back
+	panel.CanvasSize, panel.LightInfluence = Vector2.new(760,360),0
+	panel.Adornee, panel.Active, panel.ResetOnSpawn = ctx.world[ctx.region.start.depot].Headquarters["Back wall"],true,false
+	panel.Parent = ctx.gui.Parent
+	local wall = makeMap(ctx,panel)
+	wall.frame.Size, wall.frame.Position = UDim2.fromOffset(405,240),UDim2.fromOffset(30,40)
+	local summary = Instance.new("TextLabel")
+	summary.Size, summary.Position = UDim2.fromOffset(285,240),UDim2.fromOffset(440,40)
+	summary.BackgroundColor3, summary.TextColor3 = ctx.ink,ctx.gold
+	summary.TextWrapped, summary.TextSize, summary.Font = true,20,Enum.Font.GothamBold
+	summary.Parent = panel
+	return setmetatable({ctx=ctx, board=board, map=board.frame, wall=wall, summary=summary},Dispatch)
+end
+
+function Dispatch:status()
+	local ctx = self.ctx
+	local active,idle,disrupted,projects,count = 0,0,0,0,0
+	local services = {}
+	for _,cart in ctx.fleet:GetChildren() do
+		local state, route = cart:GetAttribute("Status"),cart:GetAttribute("RouteId")
+		if state == "Idle" or state == "Paused" then idle += 1
+		elseif state == "Disrupted" or state == "Repairing" then disrupted += 1
+		else active += 1 end
+		if route and state ~= "Paused" and not services[route] then
+			services[route] = true
+			count += 1
+		end
+	end
+	for id in ctx.region.links do
+		if ctx.world[id]:GetAttribute("State") == "Building" then projects += 1 end
+	end
+	local a = ctx.player:GetAttributes()
+	return ("%s\n%d available credits\nFreight %d   •   Op. profit %d\n%d routes   •   %d active vehicles\n%d disrupted   •   %d idle/paused\n%d road projects"):format(
+		a.CompanyName,a.AvailableCredits,a.FreightRevenue,a.OperatingProfit,count,active,disrupted,idle,projects)
+end
+
+function Dispatch:refreshWall()
+	update(self.ctx,self.wall)
+	self.summary.Text = self:status()
+end
+
+function Dispatch:refresh(menu)
+	local ctx = self.ctx
+	menu:heading("BoardTitle","NETWORK   •   Tap a town or vehicle number")
+	menu.index += 1
+	update(ctx,self.board)
+	menu:row("CompanySummary",self:status())
+	menu:row("Legend","Teal lines carry assignments. Thick lines are graded. Orange marks road work.")
+	menu:row("StrategicMap","Open regional map",function() ctx.open("Map") end)
+	menu:row("Market",ctx.world.kingston:GetAttribute("Expanded") and "Kingston now accepts grain  →  Routes"
+		or "Grow Kingston to open grain demand  →  Routes",function() ctx.open("Routes","grain_to_kingston") end)
+	for _,id in {"rivercross","kingston"} do
+		menu:row("Travel_"..id,"Travel from HQ to " .. ctx.region.nodes[id].name,function() ctx.open("Travel",id) end)
+	end
+	for _,cart in ctx.carts() do
+		local route = ctx.routes[cart:GetAttribute("RouteId")]
+		menu:row("Visit_"..cart.Name,("%d   •   %s   •   %s\n%s"):format(cart:GetAttribute("Number"),cart:GetAttribute("Callsign"),
+			cart:GetAttribute("Status"),route and route.cargo .. " → " .. ctx.region.nodes[route.to].name or "Unassigned"),
+			function() ctx.open("Vehicles",cart.Name) end)
+	end
+	menu:row("RenameHQ","Rename company",function() ctx.open("Rename","company") end)
 end
 
 return Dispatch

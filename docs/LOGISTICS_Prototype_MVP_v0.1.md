@@ -1,4 +1,7 @@
 # LOGISTICS | Prototype MVP requirements
+
+For current prototype behavior, see [Checkpoint E.2](Checkpoint-E2.md). E.2 supersedes the initial road and management interface assumptions below. All corridors start as traversable trails and grading is optional. The original progression targets remain playtest hypotheses.
+
 **Version:** 0.1 · December 18, 2026  
 **Status:** Baseline for internal prototype; subject to playtest-driven revision  
 **Working title:** LOGISTICS

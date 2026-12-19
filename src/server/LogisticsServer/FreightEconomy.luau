@@ -1,3 +1,4 @@
+local Accounts = require(script.Parent.Accounts)
 local Config = require(script.Parent.FreightConfig)
 local Contract = require(script.Parent.FreightContract)
 
@@ -48,6 +49,7 @@ function Economy.new(company, player, now, notify, data, defaultTripCost, delive
 	local display = Instance.new("Folder")
 	display.Name = "Freight"
 	local self = setmetatable({
+		accounts = Accounts.new(company, display, data.accounts),
 		company = company, player = player, display = display, notify = notify,
 		reserved = 0, pendingRevenue = 0, advance = data.advance, freightRevenue = data.revenue,
 		bonuses = data.bonuses, expenses = data.expenses, defaultTripCost = defaultTripCost,
@@ -70,6 +72,10 @@ end
 
 function Economy:publish()
 	local player = self.player
+	player:SetAttribute("FreightRevenue", self.freightRevenue)
+	player:SetAttribute("ContractBonuses", self.bonuses)
+	player:SetAttribute("ReservedCosts", self.reserved)
+	player:SetAttribute("AdvanceOwed", self.advance)
 	player:SetAttribute("Treasury", self.company.credits)
 	player:SetAttribute("GrossRevenue", self.freightRevenue + self.bonuses)
 	player:SetAttribute("OperatingExpenses", self.expenses)
@@ -84,8 +90,8 @@ function Economy:canInvest(cost)
 	return self.company.credits - self.reserved - self.advance >= cost
 end
 
-function Economy:invest(cost)
-	self.company.credits -= cost
+function Economy:invest(cost, category)
+	self.accounts:post(category, cost)
 	self:publish()
 end
 
@@ -96,7 +102,7 @@ function Economy:recover()
 	end
 	local shortfall = target - self.company.credits
 	self.advance += shortfall
-	self.company.credits += shortfall
+	self.accounts:post("Advances", shortfall)
 	self:publish()
 	return string.format("%d-credit dispatch advance. Repaid from your next freight payment.", shortfall)
 end
@@ -124,7 +130,7 @@ function Economy:expandDemand(id)
 end
 
 function Economy:payRepair(cost, service)
-	self.company.credits -= cost
+	self.accounts:post("Repairs", cost)
 	self.expenses += cost
 	if service then service:SetAttribute("Expenses", service:GetAttribute("Expenses") + cost) end
 	self:publish()
@@ -194,7 +200,8 @@ function Economy:deliver(trip)
 	self.freightRevenue += trip.payment
 	local repaid = math.min(self.advance, trip.payment)
 	self.advance -= repaid
-	self.company.credits += trip.payment - repaid
+	self.accounts:post("Freight", trip.payment)
+	self.accounts:post("Repaid", repaid)
 	if trip.service then
 		trip.service:SetAttribute("Revenue", trip.service:GetAttribute("Revenue") + trip.payment)
 	end
@@ -202,7 +209,7 @@ function Economy:deliver(trip)
 	local reward = self.contract:record(trip.route, trip.quantity)
 	if reward then
 		self.bonuses += reward
-		self.company.credits += reward
+		self.accounts:post("Bonuses", reward)
 		self:establishService(0, 0)
 	end
 	self:publish()
@@ -236,6 +243,7 @@ function Economy:snapshot(carts)
 		end
 	end
 	return {
+		accounts = table.clone(self.accounts.periods.Lifetime),
 		revenue = self.freightRevenue, bonuses = self.bonuses, expenses = self.expenses, advance = self.advance,
 		contractUnits = self.contract.delivered, contractComplete = self.contract.complete,
 		supply = supply, demand = stockAmounts(self.demand),
@@ -247,7 +255,7 @@ function Economy:complete(trip)
 	if trip.state ~= "Delivered" then return end
 	trip.state = "Completed"
 	self.reserved -= trip.cost
-	self.company.credits -= trip.cost
+	self.accounts:post("Operations", trip.cost)
 	self.expenses += trip.cost
 	if trip.service then
 		trip.service:SetAttribute("Expenses", trip.service:GetAttribute("Expenses") + trip.cost)

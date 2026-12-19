@@ -189,7 +189,8 @@ function Landscape.generate(region)
 	end
 
 	local paths = {}
-	local function trace(link, parent, via, tint)
+	local function trace(link, route, via, tint)
+		local parent = route.SurveyLines
 		local a = region.nodes[link.from].pos
 		local points = table.clone(via)
 		table.insert(points,region.nodes[link.to].pos)
@@ -204,6 +205,7 @@ function Landscape.generate(region)
 					dash.CanCollide = false
 				end
 			elseif i == link.bridgeSegment then
+				local parent = route -- Keep the crossing when survey markings are removed.
 				block(parent,"Bridge",cf.Position-V(0,0.8,0),V(16,2,length),wood,cf.Rotation)
 				for _,side in {-1,1} do
 					block(parent,"Rail",cf*V(side*7.5,3,0),V(1,1,length),dark,cf.Rotation)
@@ -212,18 +214,22 @@ function Landscape.generate(region)
 					end
 				end
 			else
-				block(parent,"Dirt",cf.Position+V(0,i*0.01,0),V(13,0.22,length+2),"DFA965",cf.Rotation)
+				for _, side in {-1, 1} do
+					local rut = block(parent,"Trail",cf*V(side*2.25,0.03,0),V(2.4,0.045,length+1),"AA8053",cf.Rotation)
+					rut.Material = Enum.Material.Ground
+					rut.CanCollide = false
+				end
 			end
 			a = b
 		end
 	end
 	for id,link in region.links do
 		local route = model(world,id)
-		route:SetAttribute("State", link.planned and "Available" or "Open")
-		route:SetAttribute("Quality", link.planned and "unimproved" or "graded")
-		local survey = link.planned and model(route,"SurveyLines") or route
-		trace(link,survey,link.via,link.planned and "FFBE25" or nil)
-		if link.alternate then trace(link,survey,link.alternate,"FFF6DF") end
+		route:SetAttribute("State", "Available")
+		route:SetAttribute("Quality", "unimproved")
+		model(route,"SurveyLines")
+		trace(link,route,link.via)
+		if link.alternate then trace(link,route,link.alternate,"FFF6DF") end
 	end
 
 	for id,node in region.nodes do
@@ -303,9 +309,10 @@ function Landscape.generate(region)
 	end
 end
 
-function Landscape.beginRoad(parent, points)
+function Landscape.beginRoad(parent, points, bridgeSegment)
 	local sections = {}
 	for i = 2, #points do
+		if i - 1 == bridgeSegment then continue end
 		local from, to = points[i - 1], points[i]
 		local count = math.ceil((to - from).Magnitude / 14)
 		for j = 1, count do

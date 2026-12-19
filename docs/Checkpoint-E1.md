@@ -1,5 +1,7 @@
 # LOGISTICS Checkpoint E.1
 
+This is the historical E.1 record. [Checkpoint E.2](Checkpoint-E2.md) updates road defaults, speeds, shared assignment capacity, finance reporting and controls. The developer reset procedure below remains applicable and now writes the E.2 starting snapshot.
+
 ## Status
 
 | ID | Status | Delivery and evidence |

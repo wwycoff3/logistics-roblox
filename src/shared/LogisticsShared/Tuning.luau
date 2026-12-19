@@ -1,11 +1,26 @@
 return table.freeze({
 	roadQuality = table.freeze({
-		unimproved = table.freeze({speed = 0.10}),
-		graded = table.freeze({speed = 1, available = true, seconds = 30}),
-		gravel = table.freeze({speed = 1.25, requires = "graded"}),
-		paved = table.freeze({speed = 1.50, requires = "gravel"}),
-		highway = table.freeze({speed = 2, requires = "paved"}),
+		unimproved = table.freeze({speed = 0.20, capacity = 2, available = true}),
+		graded = table.freeze({speed = 1, capacity = 4, available = true, seconds = 30}),
+		gravel = table.freeze({speed = 1.25, capacity = 8, requires = "graded"}),
+		paved = table.freeze({speed = 1.50, capacity = 16, requires = "gravel"}),
+		highway = table.freeze({speed = 2, capacity = 32, requires = "paved"}),
 	}),
+	notifications = table.freeze({seconds = 6, fade = 0.8, cooldown = 30, visible = 3, history = 8, revenueMilestone = 500}),
+	technology = {
+		{title = "Vehicles", nodes = {
+			{id = "ox", title = "Ox Cart", starting = true},
+			{id = "horse", title = "Horse Wagon", requires = "ox"},
+			{id = "motor", title = "Motor transport", requires = "horse", future = true},
+		}},
+		{title = "Infrastructure", nodes = {
+			{id = "unimproved", title = "Rough Trail", starting = true},
+			{id = "graded", title = "Graded Road", requires = "unimproved"},
+			{id = "gravel", title = "Gravel Road", requires = "graded"},
+			{id = "paved", title = "Paved Road", requires = "gravel"},
+			{id = "highway", title = "Highway", requires = "paved"},
+		}},
+	},
 	disruption = table.freeze({chance = 0.08, seconds = 20, paidFraction = 0.20, price = 6, range = 18}),
 	avatar = table.freeze({walkSpeed = 16, runMultiplier = 1.55, interactionRange = 20}),
 	daySeconds = 480,

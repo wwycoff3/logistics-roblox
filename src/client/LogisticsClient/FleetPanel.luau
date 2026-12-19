@@ -1,238 +1,224 @@
 local Roads = require(game:GetService("ReplicatedStorage").LogisticsShared.RoadNetwork)
-local FleetPanel = {}
+local Panels = {}
 
-function FleetPanel.mount(gui, player, region, tuning, send, world, freight, colors)
-	local panel = Instance.new("Frame")
-	panel.Name = "FleetPanel"
-	panel.AnchorPoint = Vector2.new(1, 0)
-	panel.Position = UDim2.new(1, -14, 0, 68)
-	panel.Size = UDim2.new(0.9, 0, 0.72, 0)
-	panel.BackgroundColor3 = colors.ink
-	panel.ZIndex = 7
-	panel.Visible = false
-	panel.Parent = gui
-	Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 8)
-	local limit = Instance.new("UISizeConstraint", panel)
-	limit.MaxSize = Vector2.new(318, 540)
-
-	local scroll = Instance.new("ScrollingFrame")
-	scroll.Name = "FleetList"
-	scroll.Position = UDim2.fromOffset(10, 10)
-	scroll.Size = UDim2.new(1, -20, 1, -20)
-	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	scroll.CanvasSize = UDim2.new()
-	scroll.ScrollBarThickness = 4
-	scroll.BackgroundTransparency = 1
-	scroll.BorderSizePixel = 0
-	scroll.ZIndex = 8
-	scroll.Parent = panel
-
-	local list = Instance.new("UIListLayout", scroll)
-	list.Padding = UDim.new(0, 5)
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-
-	local function row(name, text, height, button)
-		local item = Instance.new(button and "TextButton" or "TextLabel")
-		item.Name = name
-		item.Text = text
-		item.Size = UDim2.new(1, -7, 0, height)
-		item.Font = Enum.Font.GothamBold
-		item.TextSize = 13
-		item.TextWrapped = true
-		item.TextColor3 = Color3.new(1, 1, 1)
-		item.BackgroundColor3 = colors.teal
-		item.BackgroundTransparency = button and 0 or 1
-		item.ZIndex = 9
-		Instance.new("UICorner", item).CornerRadius = UDim.new(0, 6)
-		item.Parent = scroll
-		return item
-	end
-
-	local contract = freight:WaitForChild("Contract")
-	local contractRow = row("Contract", "", 70, false)
-	contractRow.LayoutOrder = 1
-	local serviceRow = row("Service", "", 58, false)
-	serviceRow.LayoutOrder = 2
-	local recover = row("Recover", "Request dispatch advance", 44, true)
-	recover.LayoutOrder = 3
-	recover.Activated:Connect(function() send("Recover") end)
-	local techToggle = row("TechnologyToggle", "Technology", 44, true)
-	techToggle.LayoutOrder = 4
-	local techInfo = row("TechnologyProgress", "", 108, false)
-	techInfo.LayoutOrder = 5
-	local unlock = row("UnlockHorse", "", 44, true)
-	unlock.LayoutOrder = 6
-	unlock.Activated:Connect(function() send("UnlockHorse") end)
-	local techOpen = false
-	local buy = row("BuyCart", "Buy ox cart  /  " .. tuning.vehicles.ox.price .. " credits", 44, true)
-	buy.LayoutOrder = 10010
-	buy.Activated:Connect(function() send("BuyCart") end)
-	local finances = row("Finances", "", 44, false)
-	finances.LayoutOrder = 10012
-	local wagon = row("BuyWagon", "Buy horse wagon  /  " .. tuning.vehicles.horse.price .. " credits", 44, true)
-	wagon.LayoutOrder = 10011
-	wagon.Activated:Connect(function() send("BuyWagon") end)
-	local pause = row("PauseCart", "", 44, true)
-	pause.LayoutOrder = 9999
-	local assignment = row("Assignment", "", 30, false)
-	assignment.LayoutOrder = 10000
-
-	local fleet = player:WaitForChild("Fleet")
-	local selected
-	local carts = {}
-	local routes = {}
-	pause.Activated:Connect(function()
-		if selected and selected:GetAttribute("RouteId") then
-			send("Pause", selected.Name, not selected:GetAttribute("PauseRequested"))
-		end
-	end)
-
-	local function vehicleName(cart)
-		return cart:GetAttribute("Callsign") or cart.Name
-	end
-	for i, route in region.freight do
-		local from, to = region.nodes[route.from].name, region.nodes[route.to].name
-		local label = string.format("%s  |  %s to %s%s", route.cargo, from, to,
-			route.viaDepot and " via depot" or (route.id == "grain_shortcut" and " shortcut" or ""))
-		local button = row(route.id, label, 88, true)
-		button.LayoutOrder = 10000 + i
-		button.Activated:Connect(function()
-			if selected then send("Assign", selected.Name, route.id) end
-		end)
-		routes[route.id] = {
-			data = route, button = button, label = label,
-			supply = freight:WaitForChild(route.from):WaitForChild(route.cargo),
-			demand = freight:WaitForChild(route.to):WaitForChild(route.cargo),
-		}
-	end
-
-	local function refresh()
-		if not world.Parent then return end
-		local origin, destination = contract:GetAttribute("Origin"), contract:GetAttribute("Destination")
-		local commodity = contract:GetAttribute("Commodity")
-		local complete = contract:GetAttribute("Complete")
-		local service = freight:FindFirstChild("StarterService")
-		local unlocked = player:GetAttribute("HorseUnlocked") == true
-		local delivered = player:GetAttribute("DeliveredUnits") or 0
-		local available = player:GetAttribute("AvailableCredits") or 0
-		local tech, ox, horse = tuning.horseTechnology, tuning.vehicles.ox, tuning.vehicles.horse
-		local serviceCount = service and 1 or 0
-		local eligible = serviceCount >= tech.services and delivered >= tech.deliveries and available >= tech.price
-		techToggle.Text = techOpen and "Close technology" or (unlocked and "Technology · Horse Wagon" or "Technology · Next: Horse Wagon")
-		techInfo.Visible = techOpen
-		unlock.Visible = techOpen and not unlocked
-		wagon.Visible = unlocked
-		if unlocked then
-			techInfo.Text = ("Current capabilities\nOx cart · %d units · %d/trip\nHorse wagon · %d units · %d/trip · %.1f× speed"):format(
-				ox.capacity, ox.tripCost, horse.capacity, horse.tripCost, horse.speed / ox.speed)
-		else
-			techInfo.Text = ("Ox cart · %d units · %d/trip\nNext: Horse Wagon · %d units · %d/trip · %.1f× speed\n%d/%d services  ·  %d/%d delivered\n%d credits available  ·  %d to unlock"):format(
-				ox.capacity, ox.tripCost, horse.capacity, horse.tripCost, horse.speed / ox.speed,
-				serviceCount, tech.services, delivered, tech.deliveries, math.floor(available), tech.price)
-		end
-		unlock.Text = ("Unlock Horse Wagon  /  %d credits"):format(tech.price)
-		unlock.Active = eligible
-		unlock.AutoButtonColor = eligible
-		unlock.BackgroundColor3 = eligible and colors.teal or Color3.fromHex("44535A")
-		local assigned = 0
-		contractRow.Text = string.format("%s\n%s → %s\n%d/%d %s  ·  %d-credit bonus",
-			complete and "Contract complete" or "First freight contract",
-			region.nodes[origin].name, region.nodes[destination].name,
-			contract:GetAttribute("Delivered"), contract:GetAttribute("Required"),
-			string.lower(commodity), contract:GetAttribute("Reward"))
-		contractRow.TextColor3 = complete and colors.gold or Color3.new(1, 1, 1)
-		recover.Visible = player:GetAttribute("CanRecover") == true
-		finances.Text = ("Operating profit %d  ·  Net profit %d\nNet profit includes contract bonuses"):format(
-			player:GetAttribute("OperatingProfit") or 0, player:GetAttribute("NetProfit") or 0)
-
-		for cart, item in carts do
-			local active, pending = routes[cart:GetAttribute("RouteId")], routes[cart:GetAttribute("PendingRouteId")]
-			local status = cart:GetAttribute("Status")
-			if service and active and active.data.from == origin and active.data.to == destination
-				and active.data.cargo == commodity then
-				assigned += 1
-			end
-			if status == "Outbound" then status = "Operating" end
-			local nextAt = cart:GetAttribute("NextDepartureAt")
-			local paused = cart:GetAttribute("PauseRequested")
-			local rows = {vehicleName(cart) .. "  /  " .. status, active and active.label or "Unassigned"}
-			if pending then table.insert(rows, "Next: " .. pending.label) end
-			local repair = cart:GetAttribute("RepairUntil")
-			if repair then
-				table.insert(rows, ("Resumes in ~%ds"):format(math.max(1, math.ceil(repair - workspace:GetServerTimeNow()))))
-			elseif paused and status ~= "Paused" then
-				table.insert(rows, "Pausing at pickup yard")
-			elseif nextAt and not paused then
-				table.insert(rows, ("Next load in ~%ds"):format(math.max(1, math.ceil(nextAt - workspace:GetServerTimeNow()))))
-			end
-			item.Text = table.concat(rows, "\n")
-			item.Size = UDim2.new(1, -7, 0, 30 + #rows * 16)
-			item.BackgroundColor3 = cart == selected and colors.gold or colors.teal
-			item.TextColor3 = cart == selected and colors.ink or Color3.new(1, 1, 1)
-		end
-		serviceRow.Visible = service ~= nil
-		if service then
-			local cartCount = assigned == 1 and "1 cart assigned" or ("%d carts assigned"):format(assigned)
-			serviceRow.Text = string.format("Established grain service\n%s  ·  Revenue %d  ·  Costs %d",
-				assigned > 0 and cartCount or "Awaiting a cart", service:GetAttribute("Revenue"), service:GetAttribute("Expenses"))
-			serviceRow.TextColor3 = colors.gold
-		end
-		pause.Visible = selected ~= nil and selected:GetAttribute("RouteId") ~= nil
-		if pause.Visible then
-			pause.Text = selected:GetAttribute("PauseRequested") and "Resume selected cart" or "Pause selected cart"
-		end
-		assignment.Text = selected and ("Assign " .. vehicleName(selected)) or "Select a vehicle to assign a route"
-		for _, route in routes do
-			local unimproved = false
-			for _, id in route.data.links do
-				if world[id]:GetAttribute("Quality") == "unimproved" then unimproved = true end
-			end
-			local supply, demand = route.supply, route.demand
-			local gate = route.data.requiresGrowth
-			local open = not gate or world[gate]:GetAttribute("Expanded")
-			local vehicle = selected and tuning.vehicles[selected:GetAttribute("VehicleType")] or tuning.vehicles.ox
-			local points, segments = Roads.path(region, world, route.data.from, route.data.links)
-			local seconds = Roads.seconds(tuning, vehicle.speed, points, segments)
-			local load, trip, revenue, net = Roads.estimate(tuning, vehicle, seconds, supply, demand)
-			route.button.Text = route.label .. (open and ("\n%s · ~%ds round trip · Load %d/%d now\nEst. %d revenue / %d cost per trip · ~%.1f net/min"):format(
-				unimproved and "Unimproved" or "Graded", math.round(trip), load, vehicle.capacity,
-				revenue, vehicle.tripCost, net) or "\nOpens when the town grows")
-			route.button.BackgroundColor3 = open and colors.teal or Color3.fromHex("44535A")
-		end
-	end
-
-	techToggle.Activated:Connect(function()
-		techOpen = not techOpen
-		refresh()
-	end)
-	local function addCart(cart)
-		if carts[cart] then return end
-		local item = row(cart.Name, "", 56, true)
-		item.LayoutOrder = 10 + cart:GetAttribute("Number")
-		carts[cart] = item
-		if not selected then selected = cart end
-		item.Activated:Connect(function()
-			selected = cart
-			refresh()
-		end)
-		cart.AttributeChanged:Connect(refresh)
-		refresh()
-	end
-
-	fleet.ChildAdded:Connect(addCart)
-	for _, cart in fleet:GetChildren() do addCart(cart) end
-	for id, link in region.links do
-		if link.planned then world[id]:GetAttributeChangedSignal("State"):Connect(refresh) end
-	end
-	contract.AttributeChanged:Connect(refresh)
-	player:GetAttributeChangedSignal("CanRecover"):Connect(refresh)
-	for _, key in {"HorseUnlocked", "DeliveredUnits", "AvailableCredits"} do
-		player:GetAttributeChangedSignal(key):Connect(refresh)
-	end
-	freight.ChildAdded:Connect(refresh)
-	refresh()
-
-	return panel, refresh
+local function title(ctx, route)
+	if not route then return "Unassigned" end
+	local nodes = ctx.region.nodes
+	return route.cargo .. " • " .. nodes[route.from].name .. " → " .. nodes[route.to].name
+		.. (route.viaDepot and " via depot" or "")
 end
 
-return FleetPanel
+local function estimate(ctx, route, spec)
+	local points, segments = Roads.path(ctx.region,ctx.world,route.from,route.links)
+	local seconds = Roads.seconds(ctx.tuning,spec.speed,points,segments)
+	local supply, demand = ctx.freight[route.from][route.cargo],ctx.freight[route.to][route.cargo]
+	return Roads.estimate(ctx.tuning,spec,seconds,supply,demand)
+end
+
+-- Split replenishment proportionally across vehicles competing for the same stocks.
+function Panels.project(ctx)
+	local trips, rates, byRoute = {},{},{}
+	for _,cart in ctx.fleet:GetChildren() do
+		local route = ctx.routes[cart:GetAttribute("PendingRouteId") or cart:GetAttribute("RouteId")]
+		if not route or cart:GetAttribute("PauseRequested") or cart:GetAttribute("Removing")
+			or cart:GetAttribute("Status") == "Waiting for funds" then continue end
+		local kind = cart:GetAttribute("VehicleType")
+		local spec = ctx.tuning.vehicles[kind]
+		local key = route.id .. kind
+		local trip = trips[key]
+		if not trip then
+			local _, seconds = estimate(ctx,route,spec)
+			trip = {supply = ctx.freight[route.from][route.cargo], demand = ctx.freight[route.to][route.cargo],
+				rate = spec.capacity * 60 / seconds, spec = spec, count = 0, id = route.id}
+			trips[key] = trip
+		end
+		trip.count += 1
+		for _,stock in {trip.supply,trip.demand} do rates[stock] = (rates[stock] or 0) + trip.rate end
+	end
+	local total = 0
+	for _,trip in trips do
+		local fraction = math.min(1, trip.supply:GetAttribute("UnitsPerMinute") / rates[trip.supply],
+			trip.demand:GetAttribute("UnitsPerMinute") / rates[trip.demand])
+		local load = math.max(1,trip.spec.capacity*fraction)
+		local profit = trip.rate*fraction*trip.count*(trip.demand:GetAttribute("Payment")-trip.spec.tripCost/load)
+		byRoute[trip.id] = (byRoute[trip.id] or 0) + profit
+		total += profit
+	end
+	return total,byRoute
+end
+
+local function description(ctx, cart)
+	local a = cart:GetAttributes()
+	local spec = ctx.tuning.vehicles[a.VehicleType]
+	local status = a.Status == "Outbound" and "Transporting" or a.Status
+	local text = ("%s   •   %s\n%s   •   %d/%d loaded\n%s"):format(a.Callsign,status,spec.name,a.Load or 0,spec.capacity,
+		title(ctx,ctx.routes[a.RouteId]))
+	if a.Removing then text ..= "\nLeaving at pickup"
+	elseif a.PendingRouteId then text ..= "\nNext • " .. title(ctx,ctx.routes[a.PendingRouteId])
+	elseif a.PauseRequested and status ~= "Paused" then text ..= "\nPausing at pickup" end
+	local nextAt = a.RepairUntil or (not a.PauseRequested and a.NextDepartureAt)
+	if nextAt then
+		local left = math.ceil(nextAt-workspace:GetServerTimeNow())
+		if left > 0 then text ..= ("\n%s ~%ds"):format(a.RepairUntil and "Repair" or "Next load",left) end
+	end
+	return text
+end
+
+local function preview(item,model)
+	if item:FindFirstChild("Preview") or not model then return end
+	local view = Instance.new("ViewportFrame")
+	view.Name = "Preview"
+	view.Size, view.Position = UDim2.fromOffset(82,60), UDim2.new(0,-86,0.5,-30)
+	view.BackgroundTransparency = 1
+	view.Ambient = Color3.fromRGB(215,215,215)
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 34
+	camera.CFrame = CFrame.lookAt(Vector3.new(25,13,-19),Vector3.new(0,3,-4))
+	camera.Parent, view.CurrentCamera = view,camera
+	local copy = model:Clone()
+	copy:PivotTo(CFrame.identity)
+	copy.Parent = view
+	item.UIPadding.PaddingLeft = UDim.new(0,92)
+	view.Parent = item
+end
+
+function Panels.Vehicles(menu,ctx)
+	local selected = menu.inspect and ctx.fleet:FindFirstChild(menu.inspect)
+	local function inspect(id) ctx.open("Vehicles",id) end
+	if selected then
+		local id, status = selected.Name,selected:GetAttribute("Status")
+		menu:row("Inspection",description(ctx,selected))
+		menu:row("RouteLink","Manage assignment in Routes",function() ctx.open("Routes",id) end)
+		if status == "Disrupted" then
+			menu:row("RepairVehicle","Accelerate repair nearby • " .. ctx.tuning.disruption.price .. " cr",function() ctx.send("Repair",id) end)
+		end
+		if status ~= "Idle" and status ~= "Paused" then
+			menu:row("VisitVehicle","Travel and ride from HQ",function() ctx.open("Travel",id) end)
+		end
+		menu:row("Locate","Observe on Map",function() ctx.open("Map",id) end)
+		menu:row("RenameVehicle","Rename vehicle",function() ctx.open("Rename",id) end)
+	end
+	menu:heading("Owned","OWNED VEHICLES   •   Select to inspect")
+	for _,cart in ctx.carts() do
+		menu:row("Owned_" .. cart.Name,description(ctx,cart),function() inspect(cart.Name) end,cart == selected and "selected" or nil)
+	end
+	menu:heading("Available","AVAILABLE VEHICLES")
+	for _,kind in {"ox","horse"} do
+		local spec = ctx.tuning.vehicles[kind]
+		local locked = kind == "horse" and not ctx.player:GetAttribute("HorseUnlocked")
+		local item = menu:row("Spec_" .. kind,("%s   •   %d credits\n%d units  /  %d studs/s\n%d cr per round trip"):format(
+			spec.name,spec.price,spec.capacity,spec.speed,spec.tripCost))
+		preview(item,ctx.catalog:FindFirstChild(kind))
+		menu:row("Buy_" .. kind,locked and "Requires Horse Wagon • Technology" or ("Buy " .. spec.name .. " • " .. spec.price .. " cr"),function()
+			if locked then ctx.open("Technology") else ctx.send(kind == "ox" and "BuyCart" or "BuyWagon") end
+		end)
+	end
+end
+
+local function corridors(ctx,route)
+	local lines = {}
+	for _,id in route.links do
+		local road = ctx.world[id]
+		local count,limit = road:GetAttribute("Assigned") or 0,Roads.capacity(ctx.tuning,road)
+		local quality = road:GetAttribute("State") == "Building" and "grading" or road:GetAttribute("Quality")
+		table.insert(lines,("%s • %s • %d/%d%s"):format(ctx.region.links[id].name,quality,count,limit,
+			count > limit and " OVER LIMIT" or (" • %d free"):format(limit-count)))
+	end
+	return table.concat(lines,"\n")
+end
+
+local function routeDetail(menu,ctx,route,cart)
+	local spec = ctx.tuning.vehicles[cart:GetAttribute("VehicleType")]
+	local load, duration, revenue, net = estimate(ctx,route,spec)
+	local access = not route.requiresGrowth or ctx.world[route.requiresGrowth]:GetAttribute("Expanded")
+	menu:row("Estimate",title(ctx,route) .. "\n" .. corridors(ctx,route) .. (access and
+		("\n%s • ~%ds round trip • load %d/%d now\n%d revenue / %d cost • ~%.1f profit/min alone"):format(
+			spec.name,math.round(duration),load,spec.capacity,revenue,spec.tripCost,net) or "\nGrow Kingston to open this market"))
+	if access then
+		local same = cart:GetAttribute("RouteId") == route.id
+		if not same or cart:GetAttribute("Removing") or cart:GetAttribute("PendingRouteId") then
+			menu:row("Assign",same and "Cancel pending change" or "Assign " .. cart:GetAttribute("Callsign"),function()
+				ctx.send("Assign",cart.Name,route.id)
+			end)
+		end
+	end
+	for _,id in route.links do
+		menu:row("Road_"..id,"Map   →   " .. ctx.region.links[id].name,function() ctx.open("Map",id) end)
+	end
+	menu:row("Destination","Map   →   " .. ctx.region.nodes[route.to].name,function() ctx.open("Map",route.to) end)
+end
+
+function Panels.Routes(menu,ctx)
+	local contract = ctx.freight.Contract:GetAttributes()
+	local service = ctx.freight:FindFirstChild("StarterService")
+	local carts = ctx.carts()
+	local selected = menu.selected or carts[1]
+	local function choose(id)
+		menu.route = id
+		menu:top()
+	end
+	menu:heading("Contracts","CONTRACTS")
+	menu:row("GrainContract",("%s   •   %d/%d %s   •   +%d cr\n%s → %s"):format(contract.Complete and "Complete" or "In progress",
+		contract.Delivered,contract.Required,contract.Commodity,contract.Reward,ctx.region.nodes[contract.Origin].name,
+		ctx.region.nodes[contract.Destination].name),function() choose("grain_shortcut") end)
+	if not selected then return end
+	menu:heading("Dispatching","ASSIGNMENT   •   Tap vehicle to switch")
+	menu:row("Selected",description(ctx,selected),function()
+		menu.selected = carts[table.find(carts,selected) % #carts + 1]
+		menu:refresh()
+	end,"selected")
+	routeDetail(menu,ctx,ctx.routes[menu.route],selected)
+	if selected:GetAttribute("RouteId") and not selected:GetAttribute("Removing") then
+		local paused = selected:GetAttribute("PauseRequested")
+		menu:row("Pause",paused and "Resume current assignment" or "Pause at pickup",function() ctx.send("Pause",selected.Name,not paused) end)
+		menu:row("Unassign","Remove from current route",function() ctx.send("Unassign",selected.Name) end)
+	end
+	menu:row("MarketsLink","Browse market opportunities ↓",function()
+		local scroll = menu.scroll
+		local y = menu.rows.Opportunities.item.AbsolutePosition.Y - scroll.AbsolutePosition.Y
+		scroll.CanvasPosition = Vector2.new(0,scroll.CanvasPosition.Y+y)
+	end)
+	menu:row("VehiclesLink","Inspect in Vehicles",function() ctx.open("Vehicles",selected.Name) end)
+	menu:heading("Active","ACTIVE SERVICES   •   Select to manage")
+	if service then
+		menu:row("GrainService",("Rivercross grain service established\nRecurring revenue %d   •   Expenses %d"):format(
+			service:GetAttribute("Revenue"),service:GetAttribute("Expenses")))
+	end
+	local _, profits = Panels.project(ctx)
+	local durationByRoute = {}
+	local active = 0
+	for _,route in ctx.region.freight do
+		local names,capacity = {},0
+		for _,cart in carts do
+			if cart:GetAttribute("RouteId") ~= route.id then continue end
+			local spec = ctx.tuning.vehicles[cart:GetAttribute("VehicleType")]
+			local key = route.id .. cart:GetAttribute("VehicleType")
+			if not durationByRoute[key] then
+				local _,seconds = estimate(ctx,route,spec)
+				durationByRoute[key] = seconds
+			end
+			local seconds = durationByRoute[key]
+			table.insert(names,("%s • %s • ~%ds"):format(cart:GetAttribute("Callsign"),cart:GetAttribute("Status"),math.round(seconds)))
+			if not cart:GetAttribute("PauseRequested") then capacity += spec.capacity end
+		end
+		if #names == 0 then continue end
+		active += 1
+		local intro = route.from == contract.Origin and route.to == contract.Destination and route.cargo == contract.Commodity and not service
+		menu:row("Service_"..route.id,(intro and "Contract run • " or "") .. title(ctx,route) .. "\n" .. table.concat(names,"\n")
+			.. ("\n%d units/cycle • ~%.1f profit/min\n"):format(capacity,profits[route.id] or 0) .. corridors(ctx,route),function() choose(route.id) end)
+	end
+	if active == 0 then menu:row("Empty","Assign a vehicle to start hauling. Grain repeats automatically after the contract.") end
+	menu:heading("Opportunities","MARKET OPPORTUNITIES   •   Select a route")
+	for _,route in ctx.region.freight do
+		local supply, demand = ctx.freight[route.from][route.cargo],ctx.freight[route.to][route.cargo]
+		local _,seconds,_,net = estimate(ctx,route,ctx.tuning.vehicles[selected:GetAttribute("VehicleType")])
+		local locked = route.requiresGrowth and not ctx.world[route.requiresGrowth]:GetAttribute("Expanded")
+		local text = locked and "Grow Kingston to open grain demand" or
+			("Stock %d • Demand %d (+%g/min)\n~%ds • ~%.1f profit/min alone"):format(supply:GetAttribute("Available"),
+				demand:GetAttribute("Available"),demand:GetAttribute("UnitsPerMinute"),math.round(seconds),net)
+		menu:row(route.id,title(ctx,route) .. "\n" .. text .. "\n" .. corridors(ctx,route),function() choose(route.id) end,
+			menu.route == route.id and "selected" or nil)
+	end
+end
+
+return Panels

@@ -19,6 +19,13 @@ local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
 landscape.generate(region)
 local world = workspace.LogisticsRegion
 local fleet = Fleet.new(region, tuning, world, landscape)
+-- Static shop previews use the same geometry as the vehicles in the world.
+local catalog = Instance.new("Folder")
+catalog.Name = "Catalog"
+local ox = fleet.template:Clone()
+ox.Name, ox.Parent = "ox", catalog
+landscape.horseWagon(catalog, Vector3.zero).Name = "horse"
+catalog.Parent = shared
 local projects = {}
 local active
 local shuttingDown = false
@@ -48,7 +55,7 @@ local function sectionsFor(id, alignment)
 	local points = fleet:path(region.links[id].from, {id})
 	-- The routing path rides just above the surface. Construction uses the ground alignment.
 	for i, point in points do points[i] = point - Vector3.yAxis * 0.2 end
-	return points, landscape.beginRoad(world[id], points)
+	return points, landscape.beginRoad(world[id], points, region.links[id].bridgeSegment)
 end
 
 local function beginProject(company, id, alignment, now, remaining, savedSeconds)
@@ -117,7 +124,7 @@ end
 
 local function commission(company, id, alignment, now)
 	local link = region.links[id]
-	if not link or not link.planned then return "Select an available road corridor." end
+	if not link then return "Select an available road corridor." end
 	if world[id]:GetAttribute("State") ~= "Available" then return "This road has already been commissioned." end
 	local option = tuning.roadAlignments[alignment]
 	if not option or (alignment == "western" and not link.alternate) then return "Select a valid alignment." end
@@ -126,7 +133,7 @@ local function commission(company, id, alignment, now)
 	local cost = option.cost or grade.cost
 	if not company.economy:canInvest(cost) then return "Not enough available credits to commission this road." end
 	beginProject(company, id, alignment, now, grade.seconds, 0)
-	company.economy:invest(cost)
+	company.economy:invest(cost, "Roads")
 	return option.name .. " road commissioned."
 end
 
@@ -175,6 +182,7 @@ local function initialize(player)
 	local company = {
 		id = "company_" .. userId, ownerId = userId, player = player, credits = data.credits,
 		depot = region.start.depot, fleet = {}, cartsById = {}, nextRequest = 0, lastRequestId = 0,
+		revenueNotified = data.economy.revenue >= tuning.notifications.revenueMilestone,
 		horse = data.horse, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
 		landscape = landscape, notify = function(...) milestone:FireClient(player, ...) end,
 	}
@@ -185,6 +193,11 @@ local function initialize(player)
 			delivery:FireClient(player, ...)
 		end, data.economy, tuning.vehicles.ox.tripCost, function(id, quantity)
 			company.progression:record(id, quantity)
+			local threshold = tuning.notifications.revenueMilestone
+			if company.economy.freightRevenue >= threshold and not company.revenueNotified then
+				company.revenueNotified = true
+				company.notify(("%d freight credits earned"):format(threshold), "finance")
+			end
 		end)
 		company.progression = Progression.new(region, tuning, world, landscape, company, player, company.notify)
 		fleet:initialize(company, player, data.vehicles)
@@ -218,7 +231,7 @@ local function buyVehicle(company, kind)
 		return "Not enough available credits for this vehicle."
 	end
 	fleet:addCart(company, kind)
-	company.economy:invest(vehicle.price)
+	company.economy:invest(vehicle.price, "Vehicles")
 	company.player:SetAttribute("FleetCount", #company.fleet)
 	return vehicle.name .. " purchased."
 end
@@ -250,6 +263,8 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		message = company.progression:unlockHorse()
 	elseif action == "Assign" and type(target) == "string" and type(value) == "string" then
 		message = fleet:assign(company, target, value, now)
+	elseif action == "Unassign" and type(target) == "string" and value == nil then
+		message = fleet:unassign(company, target)
 	elseif action == "Pause" and type(target) == "string" and type(value) == "boolean" then
 		message = fleet:pause(company, target, value, now)
 	elseif action == "Recover" and target == nil and value == nil then
@@ -271,7 +286,11 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 			or "Move closer to your vehicle to repair it."
 	elseif action == "Rename" and type(target) == "string" and type(value) == "string" then
 		local cart = company.cartsById[target]
-		if (target ~= "company" and not cart) or now < (company.nextName or 0) then return end
+		if target ~= "company" and not cart then return end
+		if now < (company.nextName or 0) then
+			request:FireClient(player, "Please wait a few seconds before renaming again.")
+			return
+		end
 		company.nextName = now + 3
 		local name = PlayerOperations.filterName(player, value, tuning.maxNameLength)
 		if currentCompany(player) ~= company then return end
@@ -430,7 +449,8 @@ RunService.Heartbeat:Connect(function(dt)
 			project.site:Destroy()
 			project.road:SetAttribute("Quality", "graded")
 			project.road:SetAttribute("State", "Open")
-			slot.company.notify("Graded road completed", "road", id)
+			for _, cart in slot.company.fleet do fleet:updateETA(cart, now) end
+			slot.company.notify(region.links[id].name .. " graded", "road", id)
 			projects[id] = nil
 		end
 	end
@@ -439,10 +459,10 @@ RunService.Heartbeat:Connect(function(dt)
 	for _, cart in company.fleet do fleet:step(cart, now, step) end
 	operations:step(company)
 	local tech = tuning.horseTechnology
-	if not company.horse and not company.techNotified and company.economy.service
+	if not company.horse and not company.techNotified and (company.economy.service and 1 or 0) >= tech.services
 		and company.progression.total >= tech.deliveries and company.economy:canInvest(tech.price) then
 		company.techNotified = true
-		company.notify("Horse Wagon technology is available", "fleet")
+		company.notify("Horse Wagon technology is available", "technology")
 	end
 	if time() >= slot.nextSave and not slot.saving then autosave(slot) end
 end)

@@ -1,3 +1,4 @@
+local Accounts = require(script.Parent.Accounts)
 local Data = {}
 local VERSION = 1
 
@@ -19,7 +20,7 @@ function Data.new(ownerId, region)
 		version = VERSION, ownerId = ownerId, credits = region.start.credits, horse = false,
 		vehicles = {{kind = "ox", node = region.start.depot, paused = false}}, roads = {},
 		deliveredByTown = {}, grownTowns = {},
-		economy = {revenue = 0, bonuses = 0, expenses = 0, advance = 0, contractUnits = 0, contractComplete = false,
+		economy = {accounts = Accounts.empty(), revenue = 0, bonuses = 0, expenses = 0, advance = 0, contractUnits = 0, contractComplete = false,
 			supply = {}, demand = {}},
 	}
 end
@@ -32,6 +33,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 	if type(e) ~= "table" or not number(e.revenue) or not number(e.bonuses) or not number(e.expenses)
 		or not number(e.advance) or not integer(e.contractUnits) or type(e.contractComplete) ~= "boolean"
 		or type(e.supply) ~= "table" or type(e.demand) ~= "table" then return false end
+	if e.accounts ~= nil and not Accounts.valid(e.accounts) then return false end
 	if e.contractComplete ~= (e.service ~= nil) then return false end
 	if e.service ~= nil and (type(e.service) ~= "table" or not number(e.service.revenue) or not number(e.service.expenses)) then
 		return false
@@ -50,7 +52,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 		return false
 	end
 	for id, road in data.roads do
-		if not region.links[id] or not region.links[id].planned then return false end
+		if not region.links[id] then return false end
 		if road == true then continue end
 		if type(road) ~= "table" then return false end
 		local alignment = road.alignment or "direct"
@@ -86,6 +88,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 			or (cart.pending ~= nil and (not cart.route or not validRoute(cart.pending))) then
 			return false
 		end
+		if cart.removing ~= nil and (cart.removing ~= true or cart.pending or not cart.route) then return false end
 		if cart.returning ~= nil then
 			local trip = cart.returning
 			if type(trip) ~= "table" or not cart.route or not number(trip.cost) or type(trip.service) ~= "boolean"
@@ -108,7 +111,7 @@ function Data.capture(company, projects, world, region, now, fleet)
 		deliveredByTown = table.clone(company.deliveredByTown), grownTowns = table.clone(company.grownTowns),
 	}
 	for id, link in region.links do
-		if link.planned and world[id]:GetAttribute("State") == "Open" then
+		if world[id]:GetAttribute("State") == "Open" then
 			data.roads[id] = {open = true, alignment = world[id]:GetAttribute("Alignment")}
 		end
 	end

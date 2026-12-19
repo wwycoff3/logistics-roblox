@@ -33,13 +33,16 @@ function Roads.multiplier(tuning, segment, improved)
 	if segment.road.Name == improved then return tuning.roadQuality.graded.speed end
 	local quality = segment.road:GetAttribute("Quality")
 	if segment.alignment ~= (segment.road:GetAttribute("Alignment") or "direct") then quality = "unimproved" end
-	return (tuning.roadQuality[quality] or tuning.roadQuality.unimproved).speed
+	local spec = tuning.roadQuality[quality]
+	return (spec and spec.available and spec or tuning.roadQuality.unimproved).speed
 end
 
-function Roads.seconds(tuning, speed, points, segments, improved)
+function Roads.seconds(tuning, speed, points, segments, improved, nextPoint, position)
 	local duration = 0
-	for i = 2, #points do
-		duration += (points[i] - points[i - 1]).Magnitude / (speed * Roads.multiplier(tuning, segments[i - 1], improved))
+	local from = position or points[1]
+	for i = nextPoint or 2, #points do
+		duration += (points[i] - from).Magnitude / (speed * Roads.multiplier(tuning, segments[i - 1], improved))
+		from = points[i]
 	end
 	return duration
 end
@@ -55,6 +58,11 @@ function Roads.estimate(tuning, vehicle, seconds, supply, demand)
 	local typicalLoad = math.clamp(rate * fullTrip / 60, 1, vehicle.capacity)
 	local netPerMinute = rate * (payment - vehicle.tripCost / typicalLoad)
 	return capacity, fullTrip, capacity * payment, math.max(0, netPerMinute)
+end
+
+function Roads.capacity(tuning, road)
+	local quality = tuning.roadQuality[road:GetAttribute("Quality")]
+	return (quality and quality.available and quality or tuning.roadQuality.unimproved).capacity
 end
 
 return Roads

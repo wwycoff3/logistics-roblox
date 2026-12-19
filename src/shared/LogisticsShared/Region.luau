@@ -13,15 +13,15 @@ return {
 		mine = {name = "Iron Mine", role = "Supplies iron ore", pos = point(255, 135)},
 	},
 	links = {
-		west = {from = "farm", to = "depot", via = {point(-140, 65)}},
-		north = {from = "depot", to = "rivercross", via = {point(-95, -45)}},
-		south = {from = "depot", to = "mill", via = {point(-15, 85)}},
-		crossing = {from = "rivercross", to = "kingston", via = {
+		west = {name = "Farm road", from = "farm", to = "depot", via = {point(-140, 65)}},
+		north = {name = "North road", from = "depot", to = "rivercross", via = {point(-95, -45)}},
+		south = {name = "Mill road", from = "depot", to = "mill", via = {point(-15, 85)}},
+		crossing = {name = "River crossing", from = "rivercross", to = "kingston", via = {
 			point(-45, -155), point(88, -155), point(122, -155), point(210, -155),
 		}, bridgeSegment = 3},
-		east = {from = "kingston", to = "mine", via = {point(310, 10)}},
-		grain = {from = "farm", to = "rivercross", via = {point(-242, -20)},
-			alternate = {point(-267, 61), point(-321, 27), point(-307, -48), point(-232, -80)}, planned = true},
+		east = {name = "Mine road", from = "kingston", to = "mine", via = {point(310, 10)}},
+		grain = {name = "Grain shortcut", from = "farm", to = "rivercross", via = {point(-242, -20)},
+			alternate = {point(-267, 61), point(-321, 27), point(-307, -48), point(-232, -80)}},
 	},
 	freight = {
 		{id = "grain_shortcut", cargo = "Grain", from = "farm", to = "rivercross", links = {"grain"}},

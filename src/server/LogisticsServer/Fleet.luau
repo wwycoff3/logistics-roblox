@@ -24,6 +24,7 @@ function Fleet.new(region, tuning, world, landscape)
 		starter = starter,
 		template = template,
 		routes = routes,
+		announced = {},
 		random = Random.new(),
 	}, Fleet)
 end
@@ -59,6 +60,7 @@ function Fleet:addCart(company, kind, existing)
 	end
 	model.Name = id
 	model:SetAttribute("VehicleType", kind)
+	model:SetAttribute("OwnerId", company.ownerId)
 
 	local display = Instance.new("Folder")
 	display.Name = id
@@ -127,7 +129,7 @@ local function setStatus(cart, status)
 	cart.model:SetAttribute("Status", status)
 	cart.company.landscape.updateVehicleIndicator(cart.indicator, status, cart.display:GetAttribute("Callsign"))
 	if status == "Waiting for funds" then
-		cart.company.notify(cart.display:GetAttribute("Callsign") .. " is waiting for operating funds", "fleet")
+		cart.company.notify("Waiting for operating funds", "funds", cart.id)
 	end
 end
 
@@ -166,6 +168,7 @@ function Fleet:beginLoading(cart, now)
 	end
 
 	cart.trip = trip
+	cart.display:SetAttribute("Load", trip.quantity)
 	trip.disruption = Disruption.start(self.tuning.disruption, self.random, cart.savedDisruption)
 	cart.savedDisruption = nil
 	cart.outbound, cart.outboundSegments = self:path(cart.route.from, cart.route.links)
@@ -183,6 +186,10 @@ function Fleet:startRoute(cart, route, connector, now)
 	cart.pending = nil
 	cart.display:SetAttribute("PendingRouteId", nil)
 	cart.display:SetAttribute("RouteId", route.id)
+	if not self.announced[route.id] and not cart.company.economy.contract:matches(route) then
+		self.announced[route.id] = true
+		cart.company.notify(route.cargo .. " service started to " .. self.region.nodes[route.to].name, "service", route.id)
+	end
 	if cart.node == route.from then
 		self:beginLoading(cart, now)
 		return
@@ -202,8 +209,57 @@ local function setPaused(cart, paused)
 	cart.display:SetAttribute("PauseRequested", paused)
 end
 
+-- Reserve the union of current and queued links until the pickup yard.
+-- Recompute on assignment changes only. No independent reservation state is saved.
+local function uses(cart, id)
+	return (cart.route and table.find(cart.route.links, id))
+		or (cart.pending and table.find(cart.pending.route.links, id))
+end
+
+function Fleet:publishUsage(company)
+	for id in self.region.links do
+		local count = 0
+		for _, cart in company.fleet do
+			if uses(cart, id) then count += 1 end
+		end
+		self.world[id]:SetAttribute("Assigned", count)
+	end
+end
+
+local function clearQueue(cart)
+	cart.pending, cart.removing = nil, nil
+	cart.display:SetAttribute("PendingRouteId", nil)
+	cart.display:SetAttribute("Removing", nil)
+end
+
+function Fleet:release(cart)
+	clearQueue(cart)
+	setPaused(cart, false)
+	cart.route, cart.savedDisruption = nil, nil
+	cart.display:SetAttribute("RouteId", nil)
+	cart.display:SetAttribute("NextDepartureAt", nil)
+	setStatus(cart, "Idle")
+	self:publishUsage(cart.company)
+end
+
+function Fleet:unassign(company, cartId)
+	local cart = company.cartsById[cartId]
+	if not cart or not cart.route then return "Select an assigned vehicle." end
+	if cart.trip or cart.status == "Heading to pickup" then
+		clearQueue(cart)
+		cart.removing = true
+		cart.display:SetAttribute("Removing", true)
+		self:publishUsage(company)
+		return "Vehicle will leave service at the next pickup yard."
+	end
+	self:release(cart)
+	return "Vehicle unassigned."
+end
+
 function Fleet:restore(company, vehicles, now)
 	for index, saved in vehicles do
+		if saved.route then self.announced[saved.route] = true end
+		if saved.pending then self.announced[saved.pending] = true end
 		if saved.returning then
 			company.fleet[index].trip = company.economy:restoreReturn(saved.returning)
 		end
@@ -212,7 +268,15 @@ function Fleet:restore(company, vehicles, now)
 		local cart = company.fleet[index]
 		cart.node = saved.node
 		setPaused(cart, saved.paused)
-		if not saved.route then continue end
+		if not saved.route or (saved.removing and not saved.returning) then
+			if cart.node ~= company.depot then
+				makeMobile(cart)
+				cart.model:PivotTo(CFrame.new(self.region.nodes[cart.node].pos + Vector3.yAxis * 0.2))
+			end
+			cart.savedDisruption = nil
+			setPaused(cart, false)
+			continue
+		end
 		makeMobile(cart)
 		if saved.returning then
 			local route = self.routes[saved.route]
@@ -222,7 +286,10 @@ function Fleet:restore(company, vehicles, now)
 			cart.model:PivotTo(CFrame.lookAt(points[1], points[2]))
 			cart.display:SetAttribute("RouteId", route.id)
 			cart.display:SetAttribute("NextDepartureAt", math.ceil(now + Roads.seconds(self.tuning, cart.spec.speed, points, segments)))
-			if saved.pending then
+			if saved.removing then
+				cart.removing = true
+				cart.display:SetAttribute("Removing", true)
+			elseif saved.pending then
 				local nextRoute = self.routes[saved.pending]
 				cart.pending = {route = nextRoute, connector = self:connector(route.from, nextRoute.from)}
 				cart.display:SetAttribute("PendingRouteId", nextRoute.id)
@@ -237,6 +304,7 @@ function Fleet:restore(company, vehicles, now)
 			self:startRoute(cart, route, self:connector(cart.node, route.from), now)
 		end
 	end
+	self:publishUsage(company)
 	company.economy:publish()
 end
 
@@ -249,7 +317,7 @@ function Fleet:snapshot(company)
 		end
 		vehicles[index] = {
 			kind = cart.kind, node = cart.node, paused = cart.paused == true, returning = returning,
-			name = cart.name,
+			name = cart.name, removing = cart.removing,
 			disruption = cart.trip and cart.trip.state == "Booked" and table.clone(cart.trip.disruption)
 				or (cart.savedDisruption and table.clone(cart.savedDisruption)),
 			route = cart.route and cart.route.id, pending = cart.pending and cart.pending.route.id,
@@ -263,6 +331,7 @@ function Fleet:pause(company, cartId, paused, now)
 	if not cart or not cart.route then return "Select an assigned vehicle." end
 	if cart.paused == paused then return paused and "Pause already set." or "Cart is already running." end
 	setPaused(cart, paused)
+	if not paused then self:updateETA(cart,now) end
 	if cart.trip or cart.status == "Heading to pickup" then
 		return paused and "Cart will pause at the next pickup yard." or "Cart will keep running."
 	end
@@ -276,9 +345,9 @@ function Fleet:assign(company, cartId, routeId, now)
 	local supply, demand = company.economy:market(route)
 	if not supply or not demand or demand.spec.payment <= 0 then return "This route has no freight market." end
 	if cart.route == route then
-		if cart.pending then
-			cart.pending = nil
-			cart.display:SetAttribute("PendingRouteId", nil)
+		if cart.pending or cart.removing then
+			clearQueue(cart)
+			self:publishUsage(company)
 			return "Reassignment canceled."
 		end
 		return "Cart is assigned to this route."
@@ -287,19 +356,32 @@ function Fleet:assign(company, cartId, routeId, now)
 	if route.requiresGrowth and not company.grownTowns[route.requiresGrowth] then
 		return "This market opens when the town grows."
 	end
+	-- This check and the reservation mutation below never yield.
+	for _, id in route.links do
+		local road = self.world[id]
+		local limit = Roads.capacity(self.tuning, road)
+		local used = road:GetAttribute("Assigned") or 0
+		if not uses(cart, id) and used >= limit then
+			return ("%s full (%d/%d). Unassign a vehicle or improve this corridor."):format(
+				self.region.links[id].name, used, limit)
+		end
+	end
 	local from = if cart.route then cart.route.from else cart.node
 	local connector = self:connector(from, route.from)
 	if not connector then return "The cart cannot reach this route on open roads." end
 
+	clearQueue(cart)
 	setPaused(cart, false)
 	if cart.trip or cart.status == "Heading to pickup" then
 		cart.pending = {route = route, connector = connector}
 		cart.display:SetAttribute("PendingRouteId", route.id)
+		self:publishUsage(company)
 		return "Reassignment queued for the next pickup yard."
 	end
 	makeMobile(cart)
 	cart.savedDisruption = nil
 	self:startRoute(cart, route, connector, now)
+	self:publishUsage(company)
 	return "Cart assigned."
 end
 
@@ -330,6 +412,30 @@ function Fleet:move(cart, dt)
 	return cart.nextPoint > #cart.points
 end
 
+-- Recalculate at phase changes and when construction finishes, never every frame.
+-- A booked outbound leg keeps its original alignment. The return follows the current one.
+function Fleet:updateETA(cart, now)
+	local status = cart.status
+	if not cart.route or cart.paused then return end
+	local seconds = 0
+	if status == "Heading to pickup" or status == "Returning" then
+		seconds = Roads.seconds(self.tuning,cart.spec.speed,cart.points,cart.segments,nil,cart.nextPoint,cart.travelPosition)
+	elseif cart.trip and cart.trip.state == "Booked" then
+		if status == "Loading" then
+			seconds = math.max(0,cart.phaseEnd-now) + Roads.seconds(self.tuning,cart.spec.speed,cart.outbound,cart.outboundSegments)
+		elseif status ~= "Unloading" then
+			seconds = Roads.seconds(self.tuning,cart.spec.speed,cart.points,cart.segments,nil,cart.nextPoint,cart.travelPosition)
+				+ (cart.trip.disruption.remaining or 0)
+		end
+		seconds += status == "Unloading" and math.max(0,cart.phaseEnd-now) or self.tuning.unloadingSeconds
+		local points,segments = self:path(cart.route.from,cart.route.links)
+		seconds += Roads.seconds(self.tuning,cart.spec.speed,points,segments)
+	else
+		return
+	end
+	cart.display:SetAttribute("NextDepartureAt",math.ceil(now+seconds))
+end
+
 function Fleet:step(cart, now, dt)
 	local status, route = cart.status, cart.route
 	if status == "Outbound" or status == "Disrupted" or status == "Repairing" then
@@ -337,7 +443,8 @@ function Fleet:step(cart, now, dt)
 		if Disruption.advance(state, self.tuning.disruption, dt) then
 			if status == "Outbound" then
 				setStatus(cart, state.paid and "Repairing" or "Disrupted")
-				cart.company.notify("Disruption on " .. cart.display:GetAttribute("Callsign"), "vehicle", cart.id)
+				self:updateETA(cart,now)
+				cart.company.notify("Disrupted • inspect for repairs", "vehicle", cart.id)
 			end
 			cart.display:SetAttribute("RepairUntil", math.ceil(now + state.remaining))
 			return
@@ -366,8 +473,10 @@ function Fleet:step(cart, now, dt)
 			cart.company.economy:deliver(cart.trip)
 			cart.cargo:Destroy()
 			cart.cargo = nil
+			cart.display:SetAttribute("Load", nil)
 			local points, segments = self:path(route.from, route.links)
 			setJourney(cart, "Returning", reverseArray(points), reverseArray(segments))
+			self:updateETA(cart,now)
 		end
 	elseif self:move(cart, dt) then
 		if status == "Outbound" then
@@ -379,9 +488,12 @@ function Fleet:step(cart, now, dt)
 				cart.company.economy:complete(cart.trip)
 				cart.trip = nil
 			end
-			if cart.pending then
+			if cart.removing then
+				self:release(cart)
+			elseif cart.pending then
 				local nextJob = cart.pending
 				self:startRoute(cart, nextJob.route, nextJob.connector, now)
+				self:publishUsage(cart.company)
 			else
 				self:beginLoading(cart, now)
 			end
@@ -396,6 +508,7 @@ function Fleet:repair(cart, now)
 	if not Disruption.accelerate(cart.trip.disruption, spec) then return "The vehicle will resume shortly." end
 	cart.company.economy:payRepair(spec.price, cart.trip.service)
 	setStatus(cart, "Repairing")
+	self:updateETA(cart,now)
 	cart.display:SetAttribute("RepairUntil", math.ceil(now + cart.trip.disruption.remaining))
 	return "Accelerated repair started."
 end

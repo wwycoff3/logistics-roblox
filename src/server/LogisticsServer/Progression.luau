@@ -60,12 +60,12 @@ function Progression:unlockHorse()
 		return "Not enough available credits to unlock Horse Wagon."
 	end
 	company.horse = true
-	company.economy:invest(spec.price)
+	company.economy:invest(spec.price, "Research")
 	self:publish()
 	self:showWagons()
 	self.notify("Horse Wagon unlocked! " .. self.region.nodes[spec.showcaseTown].name .. " opened a wagon freight stand.",
-		"town", spec.showcaseTown)
-	return "Horse Wagon technology acquired. Purchase wagons in Fleet."
+		"unlock", spec.showcaseTown)
+	return "Horse Wagon technology acquired. Purchase wagons in Vehicles."
 end
 
 return Progression
