@@ -177,7 +177,7 @@ function Dispatch:refresh(menu)
 		if canBuild then
 			menu:row("BuildRegionalDepot","Build Ridge Depot",function() ctx.send("BuildDepot",site) end)
 		elseif ctx.travelAllowed(site) then
-			menu:row("TravelRegionalDepot","Travel from HQ to Ridge Depot",function() ctx.open("Travel",site) end)
+			menu:row("TravelRegionalDepot","Fast travel to Ridge Depot",function() ctx.open("Travel",site) end)
 		end
 	end
 	if ctx.discovery("grain_to_kingston") > 0 then
@@ -187,7 +187,7 @@ function Dispatch:refresh(menu)
 	local locked = 0
 	for _,id in JourneyConfig.towns do
 		if ctx.travelAllowed(id) then
-			menu:row("Travel_"..id,"Travel from HQ to " .. ctx.region.nodes[id].name,function() ctx.open("Travel",id) end)
+			menu:row("Travel_"..id,"Fast travel to " .. ctx.region.nodes[id].name,function() ctx.open("Travel",id) end)
 		else
 			locked += 1
 			if ctx.discovery(id) > 0 then
@@ -195,7 +195,7 @@ function Dispatch:refresh(menu)
 			end
 		end
 	end
-	if locked > 0 then menu:row("TravelHint","Visit towns in person to unlock their fast travel from HQ.") end
+	if locked > 0 then menu:row("TravelHint","Visit towns in person to unlock them. Depart from HQ, an explored town's return post, or Ridge Depot.") end
 	for _,cart in ctx.carts() do
 		local route = ctx.routes[cart:GetAttribute("RouteId")]
 		local service = if not route then "Unassigned"

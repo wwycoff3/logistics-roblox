@@ -4,6 +4,8 @@
 
 E.5 is implemented and synced to the private Studio edit session. Server foundations are committed as `f68907c`. The E.4 baseline passed 35/35 and the final E.5 suite passed **42/42**. The live probe completed a paid interregional delivery, gravel and depot construction, and restored an isolated cloud fixture before authorized reset. Studio's original scope and simulator settings were restored. See [Checkpoint E.5](docs/Checkpoint-E5.md) for actual measurements and the manual checklist.
 
+E.5 playtest fixes restore visible paired tracks on the pass, add a named Roads selector to the map, expose fast travel from unlocked towns and slow the dog's gait. Nine E.5 cases passed as detached checks using the patched server modules while the active cloud Play session continued. The updated client scripts compiled and are synced to Edit. Verify map actions and travel in a fresh Play session with cloud saves disabled.
+
 E.4 builds on E.3 commit `5371b12`. The E.3 baseline passed 29/29 tests again in private Studio with in-memory saves. E.3 human acceptance and physical mobile retesting remain pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
 
 E.4 gameplay is committed as `f58f9bd` and synced to private Studio. Final regression passed **35/35**. Studio verified town discovery, travel, dialogue leads, introductory delivery and service, isolated cloud rejoin and authorized reset. Original Studio settings were restored. See the [E.4 validation record](docs/Checkpoint-E4.md#validation).

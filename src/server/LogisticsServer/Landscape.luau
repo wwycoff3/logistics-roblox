@@ -195,6 +195,17 @@ function Landscape.wagonFacilities(town, pos)
 	block(stand, "WagonEmblemBed", center + V(0, 8.25, 6.1), V(4.5, 0.65, 0.22), "1B6D66")
 end
 
+-- The pass climbs east on a plane. Right and up must follow that plane,
+-- including where the road crosses it diagonally.
+local function roadFrame(a,b,onPass)
+	local up = Vector3.yAxis
+	local delta = b-a
+	if onPass and math.abs(delta.Y)>0.001 and math.abs(delta.X)>0.001 then
+		up = V(-delta.Y/delta.X,1,0).Unit
+	end
+	return CFrame.lookAt((a+b)/2,b,up)
+end
+
 local function mountainGround(world, region)
 	local district = region.regions.mountain
 	local start, summit = region.mountainGround.foothillStart, region.mountainGround.ridgeStart
@@ -274,7 +285,7 @@ function Landscape.generate(region)
 		table.insert(points,region.nodes[link.to].pos)
 		for i,b in points do
 			local length = (b-a).Magnitude
-			local cf = CFrame.lookAt((a+b)/2,b)
+			local cf = roadFrame(a,b,route.Name=="pass")
 			table.insert(paths,{a,b})
 			if tint then
 				local count = math.floor(length/13)
@@ -293,7 +304,7 @@ function Landscape.generate(region)
 				end
 			else
 				for _, side in {-1, 1} do
-					local rut = block(parent,"Trail",cf*V(side*6.5,0.03,0),V(4.2,0.045,length+1),"AA8053",cf.Rotation)
+					local rut = block(parent,"Trail",cf*V(side*6.5,0.055,0),V(4.2,0.045,length+1),"AA8053",cf.Rotation)
 					rut.Material = Enum.Material.Ground
 					rut.CanCollide = false
 				end
@@ -419,10 +430,9 @@ function Landscape.beginRoad(parent, points, bridgeSegment)
 		local count = math.ceil((to - from).Magnitude / 14)
 		for j = 1, count do
 			local a, b = from:Lerp(to, (j - 1) / count), from:Lerp(to, j / count)
-			local position = (a + b) / 2
-			local rotation = CFrame.lookAt(position, b).Rotation
-			local part = block(parent, "Surveyed ground", position + V(0, 0.025, 0),
-				V(24, 0.06, (b - a).Magnitude + 0.7), "AC825B", rotation)
+			local cf = roadFrame(a,b,parent.Name=="pass")
+			local part = block(parent, "Surveyed ground", cf*V(0,0.025,0),
+				V(24, 0.06, (b - a).Magnitude + 0.7), "AC825B", cf.Rotation)
 			part.CanCollide = false
 			part.Transparency = 0.55
 			table.insert(sections, part)
@@ -440,6 +450,15 @@ function Landscape.finishSection(part, quality)
 	part.Size = V(part.Size.X, 0.22, part.Size.Z)
 	part.Transparency = 0
 	part.CanCollide = true
+	if part.Parent.Name=="pass" then
+		for _,side in {-1,1} do
+			local name = side<0 and "Left track" or "Right track"
+			local track = part:FindFirstChild(name) or block(part,name,part.CFrame*V(side*6.5,0.125,0),
+				V(4.2,0.02,part.Size.Z), "BD8D57",part.CFrame.Rotation)
+			track.CanCollide, track.CanTouch, track.CanQuery = false,false,false
+			track.Color = Color3.fromHex(gravel and "777870" or "BD8D57")
+		end
+	end
 end
 
 function Landscape.workPost(parent, position)

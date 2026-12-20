@@ -106,6 +106,7 @@ local closeMap = widget("CloseMap","×",42,42,UDim2.fromOffset(32,26),true)
 closeMap.TextSize = 24
 local mapHistory = widget("MapHistory","Log",54,42,UDim2.fromOffset(87,26),true)
 local mapScale = widget("MapScale","Regions",78,42,UDim2.fromOffset(158,26),true)
+local mapRoads = widget("MapRoads","Roads",64,42,UDim2.fromOffset(234,26),true)
 local regionButtons = {}
 local regionOrder = {"starting","mountain","forest","coastal"}
 for _,id in regionOrder do
@@ -258,8 +259,9 @@ local function updateSelection()
 	local quality = link and world[id]:GetAttribute("Quality")
 	local gravel = tuning.roadQuality.gravel
 	local canGravel = state == "Open" and quality == gravel.requires
+	local townTravel = id and table.find(JourneyConfig.towns,id) and ctx.travelAllowed(id)
 	commissionKind = state == "Available" and "grade" or canGravel and
-		(player:GetAttribute("GravelUnlocked") and "gravel" or "technology") or nil
+		(player:GetAttribute("GravelUnlocked") and "gravel" or "technology") or townTravel and "travel" or nil
 	commission.Visible = commissionKind ~= nil
 	for key, button in alignmentButtons do
 		button.Visible = commissionKind == "grade" and link.alternate ~= nil
@@ -300,6 +302,7 @@ local function updateSelection()
 
 	local markerData = markers[id]
 	local info = markerData.info
+	if townTravel then commission.Text = "Fast travel" end
 	if link then
 		local from = ctx.discovery(link.from) > 0 and region.nodes[link.from].name or "Undiscovered location"
 		local to = ctx.discovery(link.to) > 0 and region.nodes[link.to].name or "Undiscovered location"
@@ -369,6 +372,7 @@ local function updateSelection()
 				string.lower(stock.Name), stock:GetAttribute("UnitsPerMinute")))
 		end
 		detail.Text = table.concat(lines, "\n")
+		if townTravel then detail.Text ..= "\nDepart from HQ or a travel post." end
 	else
 		detail.Text = info .. (link and ("\n%s road"):format(quality == "gravel" and "Gravel" or "Open") or "")
 	end
@@ -447,6 +451,7 @@ local function layout()
 	end
 	closeMap.Visible, mapHistory.Visible = strategic,strategic
 	mapScale.Visible = strategic
+	mapRoads.Visible = strategic
 	mapScale.Text = regional and "Local" or "Regions"
 	local cardWidth = math.min(184,math.floor((size.X - ctx.hud.width - 28)/2))
 	for index,id in regionOrder do
@@ -475,6 +480,7 @@ local function layout()
 	end
 end
 ctx.resize = layout
+mapRoads.Activated:Connect(function() ctx.open("Roads") end)
 mapScale.Activated:Connect(function()
 	regional = not regional
 	selected, pendingSelection, following = nil,nil,nil

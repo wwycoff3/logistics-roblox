@@ -1,4 +1,5 @@
 local TextService = game:GetService("TextService")
+local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
 local Ops = {}
 Ops.__index = Ops
 
@@ -26,7 +27,7 @@ function Ops.new(world, region, tuning, getCompany, notify)
 		local company = getCompany(player)
 		if company and self:atHeadquarters(player) then notify(player, "", "dispatch") end
 	end)
-	for _, id in {"rivercross", "kingston", "highridge"} do
+	for _, id in Config.towns do
 		local post = world[id].TravelPost
 		prompt(post, "Return to headquarters", function(player)
 			local company = getCompany(player)
@@ -102,9 +103,13 @@ function Ops:returnHome(company)
 end
 
 function Ops:travel(company, target)
-	if not self:atHeadquarters(company.player) then return "Use the dispatch map inside headquarters." end
-	if target == "rivercross" or target == "kingston" or target == "highridge" or target == "ridge_depot" then
+	local fromHQ = self:atHeadquarters(company.player)
+	if table.find(Config.towns,target) or target == self.tuning.regionalDepot.id then
+		if company.rider then return "Dismount before fast travel." end
 		if not company.journey:travelAllowed(target) then return "Visit this town on foot to unlock travel." end
+		if not fromHQ and not self:atTravelStop(company) then
+			return "Start town travel from headquarters, an explored town's return post, or Ridge Depot."
+		end
 		if teleport(company.player, self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)) then
 			company.excursion = true
 			company.player:SetAttribute("ReturnAvailable", true)
@@ -112,6 +117,7 @@ function Ops:travel(company, target)
 		end
 		return "Wait for your character to respawn."
 	end
+	if not fromHQ then return "Start a vehicle ride from headquarters." end
 	local cart = company.cartsById[target]
 	local root = rootOf(company.player)
 	if not root or not cart or not cart.route or cart.status == "Idle" or cart.status == "Paused" then
@@ -126,6 +132,19 @@ function Ops:travel(company, target)
 	root.Anchored = true
 	self:step(company)
 	return "Riding " .. cart.display:GetAttribute("Callsign") .. ". Return to headquarters at any time."
+end
+
+function Ops:atTravelStop(company)
+	local root = rootOf(company.player)
+	if not root or company.rider then return false end
+	for _,id in Config.towns do
+		if company.journey:travelAllowed(id) and (root.Position-self.world[id].TravelPost.Position).Magnitude<=15 then
+			return true
+		end
+	end
+	local depot = self.tuning.regionalDepot.id
+	return company.journey:travelAllowed(depot)
+		and (root.Position-self.region.nodes[depot].pos).Magnitude<=25
 end
 
 function Ops:step(company)

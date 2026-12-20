@@ -10,6 +10,7 @@ local Depot = require(modules.RegionalDepot)
 local Landscape = require(modules.Landscape)
 local Storage = require(modules.CompanyStorage)
 local JourneyConfig = require(shared.JourneyConfig)
+local Operations = require(modules.PlayerOperations)
 local makeFixture = require(script.Parent.Parent.FleetFixture)
 
 local function fixture(data)
@@ -31,6 +32,56 @@ end
 
 return function(t)
 	local expect = t.expect
+	t.test("mountain grade and gravel preserve both slope-aligned tracks",function()
+		local _,f,w = fixture()
+		Instance.new("Folder",w.pass).Name = "SurveyLines"
+		local points=f:path("kingston",{"pass"})
+		local sections=Landscape.beginRoad(w.pass,points)
+		local slope
+		for _,section in sections do
+			if section.Position.X>545 and section.Position.X<630 then slope=section break end
+		end
+		expect.truthy(slope)
+		local normal=Vector3.new(-52/140,1,0).Unit
+		expect.near(slope.CFrame.UpVector:Dot(normal),1,0.00001)
+		for _,quality in {"graded","gravel"} do
+			Landscape.finishSection(slope,quality)
+			local left,right = slope["Left track"],slope["Right track"]
+			expect.near((right.Position-left.Position):Dot(normal),0,0.00001)
+			expect.near((right.Position-left.Position).Magnitude,13,0.0001)
+			expect.falsy(left.CanCollide or right.CanCollide)
+			expect.equal(#slope:GetChildren(),2)
+		end
+	end)
+	t.test("town travel requires an unlocked destination and a departure stop",function()
+		local c,_,w = fixture()
+		local character = Instance.new("Model")
+		local root = Instance.new("Part",character)
+		root.Name = "HumanoidRootPart"
+		Instance.new("Humanoid",character)
+		local player = {Character=character,SetAttribute=function() end}
+		local desk = Instance.new("Part")
+		for _,id in JourneyConfig.towns do
+			local post = Instance.new("Part",w[id])
+			post.Name,post.Position = "TravelPost",region.nodes[id].pos+Vector3.new(4,2,16)
+		end
+		local ops = setmetatable({world=w,region=region,tuning=tuning,desk=desk},Operations)
+		local company = {player=player,journey=c.journey}
+		root.Position = desk.Position
+		expect.equal(ops:travel(company,"kingston"),"Visit this town on foot to unlock travel.")
+		c.journey:visit(region.nodes.kingston.pos)
+		c.journey:visit(region.nodes.rivercross.pos)
+		root.Position = Vector3.new(800,13,-400)
+		local wilderness = root.Position
+		ops:travel(company,"kingston")
+		expect.equal(root.Position,wilderness)
+		root.Position = w.rivercross.TravelPost.Position
+		ops:travel(company,"kingston")
+		expect.equal(root.Position,region.nodes.kingston.pos+Vector3.new(0,3.3,16))
+		expect.truthy(company.excursion)
+		character:Destroy()
+		desk:Destroy()
+	end)
 	t.test("three terrain classes share road and vehicle factors",function()
 		local _,_,w = fixture()
 		for id,link in region.links do

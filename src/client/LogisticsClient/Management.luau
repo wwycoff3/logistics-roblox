@@ -215,6 +215,23 @@ function Management:Technology()
 	end
 end
 
+function Management:Roads()
+	local ctx = self.ctx
+	local known = {}
+	for id in ctx.region.links do
+		if ctx.discovery(id)>0 then table.insert(known,id) end
+	end
+	table.sort(known,function(a,b) return ctx.region.links[a].name<ctx.region.links[b].name end)
+	self:row("RoadHelp","Select a discovered road to inspect grading or gravel options.")
+	for _,id in known do
+		local road = ctx.world[id]
+		local quality = road:GetAttribute("Quality") or "unimproved"
+		local state = road:GetAttribute("State")=="Building" and "under construction" or quality
+		self:row("RoadChoice_"..id,ctx.region.links[id].name.." • "..state,function() ctx.open("Map",id) end)
+	end
+	self:row("RoadBack","Back to map",function() ctx.open("Map") end)
+end
+
 function Management:refresh()
 	if not self.panel.Visible then return end
 	local ctx = self.ctx

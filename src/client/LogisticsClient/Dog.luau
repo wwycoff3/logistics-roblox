@@ -40,12 +40,14 @@ function Dog.new()
 	end
 	local tail = piece("Tail",V(0,1.39,0.78),V(0.25,0.28,1.04),tan)
 	local tip = piece("Tip",V(0,1.39,0.78),V(0.26,0.29,0.34),cream)
-	local phase, sit = 0,0
+	local phase, wagPhase, stride, sit = 0,0,0,0
 	local function pose(frame, speed, resting, dt)
 		sit += math.clamp((resting and 1 or 0)-sit,-dt*3,dt*3)
-		local stride = math.min(speed/20,1)
-		phase += dt * (4+stride*14)
-		local body = frame * CF(0,-0.2*sit + stride*math.abs(math.sin(phase))*0.1,0) * turn(0.32*sit,0,0)
+		local targetStride = math.clamp(speed/26,0,1)
+		stride += (targetStride-stride)*(1-math.exp(-dt*10))
+		phase += dt * (5+stride*7)
+		wagPhase += dt * (4+stride*3)
+		local body = frame * CF(0,-0.2*sit + stride*math.abs(math.sin(phase))*0.07,0) * turn(0.32*sit,0,0)
 		for p,offset in parts do
 			if p.Name ~= "Leg" and p.Name ~= "Paw" then p.CFrame = body * offset end
 		end
@@ -55,7 +57,7 @@ function Dog.new()
 			leg.leg.CFrame = hip * CF(0,-0.33,0)
 			leg.paw.CFrame = hip * CF(0,-0.73,-0.06)
 		end
-		local wag = body * parts[tail] * turn(-0.58,math.sin(phase)*0.56,0)
+		local wag = body * parts[tail] * turn(-0.58,math.sin(wagPhase)*0.46,0)
 		tail.CFrame, tip.CFrame = wag*CF(0,0,0.47), wag*CF(0,0,1.1)
 	end
 	return model,chest,pose

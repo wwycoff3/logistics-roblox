@@ -82,6 +82,13 @@ The lead and two bounded client/world implementers used GPT-6.2 Sol. GPT-6.3 Ast
 5. Build Ridge Depot before or after the first interregional delivery. Try duplicate construction, the name prompt, travel, return and empty fleet deployment. Interrupt work or transfer in an isolated scope and compare the restored state.
 6. Time new players independently from scripted runs. Record discovery, connection, first service, depot, gravel and development. Check whether the map makes the next useful action easy to find.
 
+### Playtest fixes
+
+- Mountain Pass now has two slope-aligned tracks. Finished grading and gravel retain distinct track markings over the full road surface.
+- Open **M → Roads** to select a discovered corridor by name and inspect construction options. This works from either map scale.
+- Select an explored town on the local map to fast-travel from HQ, another explored town's return post, or the completed Ridge Depot yard. Visiting a new town still unlocks its destination.
+- The dog uses a slower run cadence and smoother transitions with the same following speed.
+
 ## Limitations and E.6 decisions
 
 Two regions share one server and one loaded company. The depot has a unified ledger and empty relocation. Freight transfer, local warehouse inventory and other regions remain future work. Production mobile performance, long-session traffic saturation and first-time pacing need human evidence. For E.6, review the pass's importance when several routes compete, the legibility of local versus regional maps, and whether the depot's dispatch role warrants more regional status detail.
