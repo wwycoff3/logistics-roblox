@@ -18,6 +18,9 @@ end
 
 function Data.migrate(data, region)
 	if not data.journey then data.journey = Journey.initial(region,true) end
+	data.journey.stages = data.journey.stages or {}
+	if data.gravel == nil then data.gravel = false end
+	data.regionalFreight = data.regionalFreight or {}
 	if data.companion then return end
 	local towns = region.adoptionTowns
 	data.companion = {id = "dog_01", kind = "dog", adopted = false,
@@ -36,11 +39,43 @@ function Data.new(ownerId, region)
 	return data
 end
 
+local function validRoad(road, link, tuning, gravel)
+	if not link then return false end
+	if road == true then return true end -- Legacy Direct grade.
+	if type(road) ~= "table" then return false end
+	local alignment = if road.alignment == nil then "direct" else road.alignment
+	if not tuning.roadAlignments[alignment] or (alignment == "western" and not link.alternate) then return false end
+	if road.open == true then
+		return road.target == nil and road.remaining == nil and road.saved == nil
+			and (road.quality == nil or road.quality == "graded" or (road.quality == "gravel" and gravel == true))
+	end
+	if road.open ~= nil or road.quality ~= nil or not number(road.remaining) or not number(road.saved) then return false end
+	local target = if road.target == nil then "graded" else road.target
+	if target ~= "graded" and not (target == "gravel" and gravel) then return false end
+	local duration = tuning.roadQuality[target].seconds
+	return road.remaining <= duration and road.saved <= duration * tuning.maxAssistFraction
+end
+
+-- A gravel construction record already represents a completed grade. A zero
+-- timer is finished even if the last heartbeat ran just before the deadline.
+local function graded(road)
+	return road == true or (road and (road.open or road.target == "gravel" or road.remaining == 0))
+end
+
 function Data.valid(data, ownerId, region, tuning, config)
 	if type(data) ~= "table" or data.version ~= VERSION or data.ownerId ~= ownerId
 		or not number(data.credits) or type(data.horse) ~= "boolean" or not validName(data.name) then return false end
 
 	if data.journey ~= nil and not Journey.valid(data.journey,region) then return false end
+	if data.gravel ~= nil and type(data.gravel) ~= "boolean" then return false end
+	local freight = data.regionalFreight
+	if freight ~= nil then
+		if type(freight) ~= "table" then return false end
+		for key, count in freight do
+			if (key ~= "mountain" and key ~= "mountainGrain") or not integer(count) then return false end
+		end
+		if (freight.mountainGrain or 0) > (freight.mountain or 0) then return false end
+	end
 	local pet = data.companion
 	if pet ~= nil and (type(pet) ~= "table" or pet.id ~= "dog_01" or pet.kind ~= "dog"
 		or type(pet.adopted) ~= "boolean" or not table.find(region.adoptionTowns,pet.town)
@@ -68,13 +103,13 @@ function Data.valid(data, ownerId, region, tuning, config)
 		return false
 	end
 	for id, road in data.roads do
-		if not region.links[id] then return false end
-		if road == true then continue end
-		if type(road) ~= "table" then return false end
-		local alignment = road.alignment or "direct"
-		if not tuning.roadAlignments[alignment] or (alignment == "western" and not region.links[id].alternate) then return false end
-		if road.open ~= true and (road.open ~= nil or not number(road.remaining) or not number(road.saved)) then return false end
+		if not validRoad(road, region.links[id], tuning, data.gravel) then return false end
 	end
+	local passReady = graded(data.roads.pass)
+	local depot = data.regionalDepot
+	if depot ~= nil and (type(depot) ~= "table" or not number(depot.remaining)
+		or depot.remaining > tuning.regionalDepot.seconds or not passReady) then return false end
+	local depotReady = depot and depot.remaining == 0
 	for id, count in data.deliveredByTown do
 		if not config.demand[id] or not integer(count) then return false end
 	end
@@ -89,6 +124,9 @@ function Data.valid(data, ownerId, region, tuning, config)
 		local route = routes[id]
 		if not route then return false end
 		if route.requiresGrowth and not data.grownTowns[route.requiresGrowth] then return false end
+		if route.requiresQuality and not graded(data.roads[route.requiresQuality]) then return false end
+		-- Even a local quarry run needs a reachable pickup from the original depot.
+		if region.nodes[route.from].region == "mountain" and not passReady then return false end
 		return true
 	end
 
@@ -100,6 +138,10 @@ function Data.valid(data, ownerId, region, tuning, config)
 		count += 1
 		if not tuning.vehicles[cart.kind] or (cart.kind == "horse" and not data.horse)
 			or not region.nodes[cart.node] or type(cart.paused) ~= "boolean" or not validName(cart.name) then return false end
+		if cart.node == tuning.regionalDepot.id and not depotReady then return false end
+		if region.nodes[cart.node].region == "mountain" and not passReady then return false end
+		if cart.redeployTo ~= nil and (cart.redeployTo ~= tuning.regionalDepot.id or not depotReady
+			or cart.node == cart.redeployTo or cart.route ~= nil or cart.paused) then return false end
 		if (cart.route ~= nil and not validRoute(cart.route))
 			or (cart.pending ~= nil and (not cart.route or not validRoute(cart.pending))) then
 			return false
@@ -121,26 +163,32 @@ end
 
 function Data.capture(company, projects, world, region, now, fleet)
 	local journey = company.journey and company.journey.record
-	local discoveryCopy = {}
+	local discoveryCopy, stageCopy = {}, {}
 	if journey then
 		for id,value in journey.discoveries do discoveryCopy[id] = table.clone(value) end
+		for id,value in journey.stages or {} do stageCopy[id] = table.clone(value) end
 	end
+	local depot = company.regionalDepot
 	local data = {
-		journey = journey and {discoveries=discoveryCopy,milestones=table.clone(journey.milestones),legacyTravel=journey.legacyTravel},
+		journey = journey and {discoveries=discoveryCopy, stages=stageCopy,
+			milestones=table.clone(journey.milestones), legacyTravel=journey.legacyTravel},
 		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
+		gravel = company.gravel == true, regionalFreight = table.clone(company.regionalFreight or {}),
+		regionalDepot = depot and {remaining = math.max(0, (depot.finish or now) - now)},
 		name = company.savedName or company.name,
 		companion = company.companion and table.clone(company.companion),
 		vehicles = fleet:snapshot(company), roads = {}, economy = company.economy:snapshot(company.fleet),
 		deliveredByTown = table.clone(company.deliveredByTown), grownTowns = table.clone(company.grownTowns),
 	}
-	for id, link in region.links do
-		if world[id]:GetAttribute("State") == "Open" then
-			data.roads[id] = {open = true, alignment = world[id]:GetAttribute("Alignment")}
+	for id in region.links do
+		local road = world[id]
+		local project = projects[id]
+		if project then
+			data.roads[id] = {remaining = math.max(0, project.finish - now), saved = project.saved,
+				alignment = road:GetAttribute("Alignment"), target = project.target}
+		elseif road:GetAttribute("State") == "Open" then
+			data.roads[id] = {open = true, alignment = road:GetAttribute("Alignment"), quality = road:GetAttribute("Quality")}
 		end
-	end
-	for id, project in projects do
-		data.roads[id] = {remaining = math.max(0, project.finish - now), saved = project.saved,
-			alignment = project.road:GetAttribute("Alignment")}
 	end
 	return data
 end

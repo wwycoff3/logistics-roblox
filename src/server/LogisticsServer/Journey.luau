@@ -2,19 +2,33 @@ local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
 local Journey = {}
 Journey.__index = Journey
 
+local expansions = {mountain={town="highridge",pass="pass",depot="ridge_depot"}}
+
+local function regionOf(id)
+	while id do
+		local spec = Config.geography[id]
+		if not spec then return nil end
+		if spec.kind=="Region" then return id end
+		id = spec.parent
+	end
+end
+
 function Journey.initial(region, legacy)
-	local record = {discoveries={}, milestones={}, legacyTravel=legacy == true}
+	local record = {discoveries={}, milestones={}, stages={}, legacyTravel=legacy == true}
 	for _,id in Config.starter do
 		record.discoveries[id] = {level=(id=="depot" or id=="headquarters") and 2 or 1,source="briefing"}
 	end
 	if legacy then
 		for id in region.nodes do
+			if regionOf(id)~="starting" then continue end
 			record.discoveries[id] = record.discoveries[id] or {level=1,source="legacy"}
 		end
 		for id in region.links do
+			if regionOf(id)~="starting" then continue end
 			record.discoveries[id] = record.discoveries[id] or {level=1,source="legacy"}
 		end
 		for _,route in region.freight do
+			if route.interregional or regionOf(route.from)~="starting" then continue end
 			record.discoveries[route.id] = record.discoveries[route.id] or {level=1,source="legacy"}
 		end
 	end
@@ -28,6 +42,17 @@ function Journey.valid(record, region)
 		if type(id)~="string" or not Config.entry(region,id) or type(entry)~="table"
 			or (entry.level~=1 and entry.level~=2) or type(entry.source)~="string" or #entry.source>32 then return false end
 	end
+	if record.stages~=nil then
+		if type(record.stages)~="table" then return false end
+		for id,stages in record.stages do
+			if not expansions[id] or type(stages)~="table" then return false end
+			for key,done in stages do
+				if done~=true or not (key=="discover" or key=="connect" or key=="serve" or key=="establish" or key=="develop") then
+					return false
+				end
+			end
+		end
+	end
 	for id,done in record.milestones do
 		local found = false
 		for _,spec in Config.milestones do if spec.id==id then found=true break end end
@@ -37,6 +62,7 @@ function Journey.valid(record, region)
 end
 
 function Journey.new(company, region, world, record)
+	record.stages = record.stages or {}
 	local folder = Instance.new("Folder")
 	folder.Name = "Journey"
 	local self = setmetatable({company=company,region=region,world=world,record=record,folder=folder},Journey)
@@ -53,11 +79,14 @@ function Journey:level(id)
 end
 
 function Journey:travelAllowed(id)
-	return table.find(Config.towns,id) ~= nil and (self.record.legacyTravel or self:level(id)==2)
+	if id=="ridge_depot" then return self.company.regionalDepot~=nil and self.company.regionalDepot.finish==nil end
+	return table.find(Config.towns,id) ~= nil and (self:level(id)==2
+		or (self.record.legacyTravel and (id=="rivercross" or id=="kingston")))
 end
 
 function Journey:publishTravel()
 	for _,id in Config.towns do self.folder:SetAttribute("T_"..id,self:travelAllowed(id)) end
+	self.folder:SetAttribute("T_ridge_depot",self:travelAllowed("ridge_depot"))
 end
 
 function Journey:discover(id, level, source, quiet)
@@ -66,6 +95,8 @@ function Journey:discover(id, level, source, quiet)
 	for _,required in spec.requires or {} do if self:level(required)==0 then return false end end
 	self.record.discoveries[id] = {level=level,source=source}
 	self.folder:SetAttribute("D_"..id,level)
+	local regionId = regionOf(id)
+	if regionId and regionId~=id then self:discover(regionId,level,source,true) end
 	if not quiet then self.company.notify((level==2 and "Explored " or "Learned about ")..spec.name,"discovery",id) end
 	if level==2 and spec.reward and spec.reward.milestone then
 		self:complete(spec.reward.milestone,quiet)
@@ -104,6 +135,31 @@ function Journey:refresh(quiet)
 	for _,spec in Config.milestones do
 		if self.record.milestones[spec.id] then self.folder:SetAttribute("M_"..spec.id,true)
 		elseif flags[spec.id] then self:complete(spec.id,quiet) end
+	end
+	self:refreshRegions(quiet)
+end
+
+function Journey:refreshRegions(quiet)
+	for id,spec in expansions do
+		local stats = self.company.regionalFreight or {}
+		local road = self.world:FindFirstChild(spec.pass)
+		local quality = road and road:GetAttribute("Quality")
+		local flags = {
+			discover=self:level(spec.town)==2,
+			connect=quality=="graded" or quality=="gravel",
+			serve=(stats[id] or 0)>0,
+			establish=self:travelAllowed(spec.depot),
+			develop=self.company.grownTowns[spec.town]==true,
+		}
+		local stages = self.record.stages[id] or {}
+		self.record.stages[id] = stages
+		for _,stage in Config.regionalStages or {} do
+			if flags[stage.id] and not stages[stage.id] then
+				stages[stage.id] = true
+				if not quiet then self.company.notify("Mountain Region • "..stage.name,"achievement",stage.id) end
+			end
+			if stages[stage.id] then self.folder:SetAttribute("Stage_"..id.."_"..stage.id,true) end
+		end
 	end
 end
 
@@ -145,6 +201,11 @@ function Journey:visit(position)
 				break
 			end
 			start = finish
+		end
+	end
+	for id,spec in Config.geography do
+		if spec.kind=="Landmark" and spec.position and (position-spec.position).Magnitude<=15 then
+			self:discover(id,2,"visit")
 		end
 	end
 	if (position-Config.surveyPosition).Magnitude<=11 then self:discover("survey",2,"visit") end

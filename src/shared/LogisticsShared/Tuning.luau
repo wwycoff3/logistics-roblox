@@ -1,9 +1,11 @@
 local transportSpeed = 0.90
 return table.freeze({
+	terrain = table.freeze({flat = 1, rolling = 0.90, mountainous = 0.70}),
 	roadQuality = table.freeze({
-		unimproved = table.freeze({speed = 0.20, capacity = 2, available = true}),
-		graded = table.freeze({speed = 1, capacity = 4, available = true, seconds = 30}),
-		gravel = table.freeze({speed = 1.25, capacity = 8, requires = "graded"}),
+		unimproved = table.freeze({rank = 0, speed = 0.20, capacity = 2, available = true}),
+		graded = table.freeze({rank = 1, speed = 1, capacity = 4, available = true, seconds = 30}),
+		gravel = table.freeze({rank = 2, speed = 1.25, capacity = 8, available = true,
+			requires = "graded", technology = "gravel", cost = 90, seconds = 35}),
 		paved = table.freeze({speed = 1.50, capacity = 16, requires = "gravel"}),
 		highway = table.freeze({speed = 2, capacity = 32, requires = "paved"}),
 	}),
@@ -50,6 +52,8 @@ return table.freeze({
 		horse = table.freeze({name = "Horse wagon", price = 300, speed = 61 * transportSpeed, length = 22, center = 3.2, capacity = 4, tripCost = 8}),
 	}),
 	horseTechnology = table.freeze({price = 400, services = 1, deliveries = 16, showcaseTown = "rivercross"}),
+	gravelTechnology = table.freeze({price = 140}),
+	regionalDepot = table.freeze({price = 120, seconds = 30, id = "ridge_depot"}),
 	townGrowthUnits = 20,
 	loadingSeconds = 2,
 	unloadingSeconds = 2,

@@ -18,6 +18,8 @@ local Progression = require(script.Parent:WaitForChild("Progression"))
 local Companions = require(script.Parent:WaitForChild("Companions"))
 local Journey = require(script.Parent:WaitForChild("Journey"))
 local NPC = require(script.Parent:WaitForChild("JourneyNPC"))
+local Infrastructure = require(script.Parent:WaitForChild("Infrastructure"))
+local Depot = require(script.Parent:WaitForChild("RegionalDepot"))
 local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
 
 landscape.generate(region)
@@ -31,7 +33,6 @@ local ox = fleet.template:Clone()
 ox.Name, ox.Parent = "ox", catalog
 landscape.horseWagon(catalog, Vector3.zero).Name = "horse"
 catalog.Parent = shared
-local projects = {}
 local active
 local shuttingDown = false
 local cloud = game.GameId > 0 and script:GetAttribute("CloudUniverseId") == game.GameId
@@ -57,96 +58,11 @@ end)
 
 NPC.place(world,region,currentCompany)
 
-local function sectionsFor(id, alignment)
-	world[id]:SetAttribute("Alignment", alignment)
-	local points = fleet:path(region.links[id].from, {id})
-	-- The routing path rides just above the surface. Construction uses the ground alignment.
-	for i, point in points do points[i] = point - Vector3.yAxis * 0.2 end
-	return points, landscape.beginRoad(world[id], points, region.links[id].bridgeSegment)
-end
-
-local function beginProject(company, id, alignment, now, remaining, savedSeconds)
-	local road = world[id]
-	local points, sections = sectionsFor(id, alignment)
-	local paved = math.floor(math.clamp(1 - remaining / tuning.roadQuality.graded.seconds, 0, 1) * #sections)
-	for i = 1, paved do landscape.finishSection(sections[i]) end
-	local direction = (points[3] - points[2]).Unit
-	local site, post = landscape.workPost(road, points[2] + direction:Cross(Vector3.yAxis) * 15)
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = "Help build"
-	prompt.ObjectText = "Road works"
-	prompt.HoldDuration = 0.45
-	prompt.MaxActivationDistance = tuning.assistRange
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = post
-
-	local project = {
-		road = road, ownerId = company.ownerId, sections = sections, paved = paved, site = site,
-		finish = now + remaining, saved = savedSeconds, nextAssist = now,
-	}
-	projects[id] = project
-	road:SetAttribute("FinishAt", project.finish)
-	road:SetAttribute("SavedSeconds", savedSeconds)
-	road:SetAttribute("State", "Building")
-	prompt.Enabled = savedSeconds < tuning.roadQuality.graded.seconds * tuning.maxAssistFraction
-
-	prompt.Triggered:Connect(function(worker)
-		if not active or active.player ~= worker or active.closing or active.frozen
-			or active.company ~= company or active.session.expires <= os.time() + 2
-			or projects[id] ~= project then return end
-		local character = worker.Character
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if not root or not humanoid or humanoid.Health <= 0 then return end
-		if (root.Position - post.Position).Magnitude > tuning.assistRange then return end
-
-		local time = workspace:GetServerTimeNow()
-		if time < project.nextAssist or time >= project.finish then return end
-		local cap = tuning.roadQuality.graded.seconds * tuning.maxAssistFraction
-		local saved = math.min(tuning.assistSeconds, cap - project.saved, project.finish - time)
-		if saved <= 0 then return end
-
-		project.nextAssist = time + tuning.assistCooldown
-		project.saved += saved
-		project.finish -= saved
-		road:SetAttribute("FinishAt", project.finish)
-		road:SetAttribute("SavedSeconds", project.saved)
-		if project.saved >= cap then prompt.Enabled = false end
-	end)
-end
-
-local function restoreRoads(company, roads, now)
-	for id, saved in roads do
-		local alignment = type(saved) == "table" and saved.alignment or "direct"
-		if saved == true or saved.open or saved.remaining == 0 then
-			local _, sections = sectionsFor(id, alignment)
-			for _, section in sections do landscape.finishSection(section) end
-			world[id]:SetAttribute("Quality", "graded")
-			world[id]:SetAttribute("State", "Open")
-		else
-			beginProject(company, id, alignment, now, saved.remaining, saved.saved)
-		end
-	end
-end
-
-local function commission(company, id, alignment, now)
-	local link = region.links[id]
-	if not link then return "Select an available road corridor." end
-	if world[id]:GetAttribute("State") ~= "Available" then return "This road has already been commissioned." end
-	local option = tuning.roadAlignments[alignment]
-	if not option or (alignment == "western" and not link.alternate) then return "Select a valid alignment." end
-	local grade = tuning.roadQuality.graded
-	if not grade.available or (grade.technology and not company[grade.technology]) then return "This upgrade is locked." end
-	local cost = option.cost or grade.cost
-	if not company.economy:canInvest(cost) then return "Not enough available credits to commission this road." end
-	beginProject(company, id, alignment, now, grade.seconds, 0)
-	company.economy:invest(cost, "Roads")
-	return option.name .. " road commissioned."
-end
+local infrastructure = Infrastructure.new(region,tuning,world,landscape,fleet,currentCompany)
+local depot = Depot.place(world,region,tuning,currentCompany,operations)
 
 local function resetWorld()
 	world:Destroy()
-	table.clear(projects)
 	if shuttingDown then return end
 	landscape.generate(region)
 	world = workspace.LogisticsRegion
@@ -156,6 +72,8 @@ local function resetWorld()
 	operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
 		milestone:FireClient(player, ...)
 	end)
+	infrastructure = Infrastructure.new(region,tuning,world,landscape,fleet,currentCompany)
+	depot = Depot.place(world,region,tuning,currentCompany,operations)
 end
 
 local loadMessages = {
@@ -208,16 +126,16 @@ local function initialize(player)
 		companion = data.companion,
 		depot = region.start.depot, fleet = {}, cartsById = {}, nextRequest = 0, lastRequestId = 0,
 		revenueNotified = data.economy.revenue >= tuning.notifications.revenueMilestone,
-		horse = data.horse, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
+		horse = data.horse, gravel = data.gravel == true, regionalFreight = data.regionalFreight or {}, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
 		landscape = landscape, notify = function(...) milestone:FireClient(player, ...) end,
 	}
 	local now = workspace:GetServerTimeNow()
 	local ok, err = pcall(function()
-		restoreRoads(company, data.roads, now)
+		infrastructure:restore(company,data.roads,now)
 		company.economy = Economy.new(company, player, now, function(...)
 			delivery:FireClient(player, ...)
-		end, data.economy, tuning.vehicles.ox.tripCost, function(id, quantity)
-			company.progression:record(id, quantity)
+		end, data.economy, tuning.vehicles.ox.tripCost, function(id, quantity, route)
+			company.progression:record(id, quantity, route)
 			if company.journey then company.journey:refresh(false) end
 			local threshold = tuning.notifications.revenueMilestone
 			if company.economy.freightRevenue >= threshold and not company.revenueNotified then
@@ -226,10 +144,12 @@ local function initialize(player)
 			end
 		end)
 		company.progression = Progression.new(region, tuning, world, landscape, company, player, company.notify)
+		depot:restore(company,data.regionalDepot,now)
 		fleet:initialize(company, player, vehicles)
 		fleet:restore(company, data.vehicles, now)
 		company.journey = Journey.new(company,region,world,data.journey)
 		operations:setCompanyName(company, displayName or tuning.defaultCompanyName)
+		depot:rename(company)
 		if not displayName then company.savedName = data.name end
 		Companions.publish(company, tuning, petName)
 		operations:setRunning(company, false)
@@ -283,14 +203,21 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 
 	local message
 	if action == "Commission" and type(target) == "string" and (value == nil or type(value) == "string") then
-		message = company.journey:level(target)>0 and commission(company,target,value or "direct",now)
-			or "Discover this corridor first."
+		if company.journey:level(target)==0 then message="Discover this corridor first."
+		elseif value=="gravel" then message=infrastructure:upgrade(company,target,now)
+		else message=infrastructure:commission(company,target,value or "direct",now) end
 	elseif action == "BuyCart" and target == nil and value == nil then
 		message = buyVehicle(company, "ox")
 	elseif action == "BuyWagon" and target == nil and value == nil then
 		message = buyVehicle(company, "horse")
 	elseif action == "UnlockHorse" and target == nil and value == nil then
 		message = company.progression:unlockHorse()
+	elseif action == "UnlockGravel" and target == nil and value == nil then
+		message = company.progression:unlockGravel()
+	elseif action == "BuildDepot" and target == tuning.regionalDepot.id and value == nil then
+		message = depot:build(company,now)
+	elseif action == "Deploy" and type(target)=="string" and value==tuning.regionalDepot.id then
+		message = fleet:deploy(company,target,value,now)
 	elseif action == "Assign" and type(target) == "string" and type(value) == "string" then
 		message = company.journey:level(value)>0 and fleet:assign(company,target,value,now)
 			or "Discover this freight opportunity first."
@@ -342,6 +269,7 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		else
 			company.savedName = nil
 			operations:setCompanyName(company, name)
+			depot:rename(company)
 			message = "Company renamed."
 		end
 	else
@@ -352,7 +280,7 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 end)
 
 local function capture(slot)
-	return Data.capture(slot.company, projects, world, region, slot.frozenAt or workspace:GetServerTimeNow(), fleet)
+	return Data.capture(slot.company, infrastructure.projects, world, region, slot.frozenAt or workspace:GetServerTimeNow(), fleet)
 end
 
 local function freeze(slot)
@@ -481,24 +409,9 @@ RunService.Heartbeat:Connect(function(dt)
 		if not slot.saving then freeze(slot) end
 		return
 	end
-	for id, project in projects do
-		local progress = math.clamp(1 - (project.finish - now) / tuning.roadQuality.graded.seconds, 0, 1)
-		local sectionCount = math.floor(progress * #project.sections)
-		for i = project.paved + 1, sectionCount do
-			landscape.finishSection(project.sections[i])
-		end
-		project.paved = sectionCount
-		if now >= project.finish then
-			project.site:Destroy()
-			project.road:SetAttribute("Quality", "graded")
-			project.road:SetAttribute("State", "Open")
-			for _, cart in slot.company.fleet do fleet:updateETA(cart, now) end
-			slot.company.notify(region.links[id].name .. " graded", "road", id)
-			projects[id] = nil
-			slot.company.journey:refresh(false)
-		end
-	end
 	local company = slot.company
+	infrastructure:step(company,now)
+	depot:step(company,now)
 	company.economy:update(now)
 	for _, cart in company.fleet do fleet:step(cart, now, step) end
 	operations:step(company)

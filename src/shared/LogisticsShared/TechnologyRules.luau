@@ -25,4 +25,13 @@ function Rules.horse(tuning, read)
 	},read)
 end
 
+function Rules.gravel(tuning, read)
+	local price = tuning.gravelTechnology.price
+	return Rules.evaluate({
+		{kind="Milestone",key="road",label="Finish grading a road."},
+		{kind="Discovery",key="gravel_lead",label="Discover the gravel road lead."},
+		{kind="AvailableCredits",minimum=price,label=("Set aside available credits (%d/%d)."):format(read("AvailableCredits"),price)},
+	},read)
+end
+
 return Rules

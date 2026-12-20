@@ -72,9 +72,9 @@ return function(t)
 			local points,segments = Roads.path(region,w,link.from,{id})
 			local distance = 0
 			for i=2,#points do distance += (points[i]-points[i-1]).Magnitude end
-			expect.near(Roads.seconds(tuning,tuning.vehicles.ox.speed,points,segments),distance/6.84,0.001)
+			expect.near(Roads.seconds(tuning,tuning.vehicles.ox.speed,points,segments),distance/(6.84*(tuning.terrain[link.terrain] or 1)),0.001)
 			w[id]:SetAttribute("Quality","graded")
-			expect.near(Roads.seconds(tuning,tuning.vehicles.ox.speed,points,segments),distance/34.2,0.001)
+			expect.near(Roads.seconds(tuning,tuning.vehicles.ox.speed,points,segments),distance/(34.2*(tuning.terrain[link.terrain] or 1)),0.001)
 		end
 	end)
 	-- Pooled limit across two services and queued redirects.

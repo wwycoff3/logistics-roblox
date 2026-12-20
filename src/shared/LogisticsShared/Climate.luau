@@ -5,6 +5,7 @@ local Climate = {
 		{name="Highlands", weights={52,30,14,4}, duration={110,260}},
 		{name="Valley", weights={42,33,20,5}, duration={95,240}},
 		{name="Farmland", weights={40,30,23,7}, duration={90,210}},
+		{name="Mountain District", weights={26,44,22,8}, duration={90,220}},
 	},
 	visuals = {
 		Sunny = {cover=0.08, rain=0, shade=0},
@@ -19,6 +20,11 @@ local Climate = {
 }
 
 function Climate.at(region, position)
+	local mountain = region.regions and region.regions.mountain
+	if mountain and position.X >= mountain.min.X and position.X <= mountain.max.X
+		and position.Z >= mountain.min.Z and position.Z <= mountain.max.Z then
+		return mountain.name
+	end
 	local crossing = region.links.crossing
 	local bridge = crossing.bridgeSegment
 	local riverX = (crossing.via[bridge-1].X + crossing.via[bridge].X)/2

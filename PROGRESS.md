@@ -2,6 +2,8 @@
 
 ## Current checkpoint
 
+E.5 implementation is in progress over E.4 commit `0d0cd22`. The E.4 baseline passed 35/35 in private Studio with cloud saves disabled. Six new E.5 cases and all prior regressions passed **41/41** with the E.5 server and shared source loaded. Simulated first interregional grain delivery was 63.75 seconds after dispatch on a pregraded network. Highridge development followed at 480.55 seconds. Resume by syncing the E.5 client, then checking live traversal, map, commerce and depot in private Studio.
+
 E.4 builds on E.3 commit `5371b12`. The E.3 baseline passed 29/29 tests again in private Studio with in-memory saves. E.3 human acceptance and physical mobile retesting remain pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
 
 E.4 gameplay is committed as `f58f9bd` and synced to private Studio. Final regression passed **35/35**. Studio verified town discovery, travel, dialogue leads, introductory delivery and service, isolated cloud rejoin and authorized reset. Original Studio settings were restored. See the [E.4 validation record](docs/Checkpoint-E4.md#validation).

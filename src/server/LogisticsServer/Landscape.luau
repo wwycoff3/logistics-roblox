@@ -1,4 +1,5 @@
 local V = Vector3.new
+local JourneyConfig = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
 local wood, dark, cream = "995735", "523935", "FFE6AC"
 local function block(parent, name, pos, size, color, rotation, shape)
 	local p = Instance.new("Part")
@@ -160,6 +161,11 @@ function Landscape.growTown(town, pos, id)
 	if town:FindFirstChild("FreightMarket") then return end
 	local market = model(town, "FreightMarket")
 	local side = id == "kingston" and 1 or -1
+	if id == "highridge" then
+		-- The pass approaches west of town. Keep the market on the northern shelf.
+		house(market, pos + V(-41, 0, -82), "D2C5A9", "24786A", "Freight Market")
+		return
+	end
 	house(market, pos + V(side * 51, 0, -57), "E9BC79", "24786A", "Freight Market")
 	local stall = pos + V(side * 51, 0, -44)
 	block(market, "MarketCounter", stall + V(0, 2, 0), V(10, 2.4, 4), wood)
@@ -189,6 +195,56 @@ function Landscape.wagonFacilities(town, pos)
 	block(stand, "WagonEmblemBed", center + V(0, 8.25, 6.1), V(4.5, 0.65, 0.22), "1B6D66")
 end
 
+local function mountainGround(world, region)
+	local district = region.regions.mountain
+	local start, summit = region.mountainGround.foothillStart, region.mountainGround.ridgeStart
+	local height = district.max.Y
+	local base = 10
+	block(world,"Foothills",V((360+start)/2,base/2,0),V(start-360,base,540),"8BB76C")
+
+	-- Use a continuous walkable surface whose top face follows the road elevations.
+	local a, b = V(start,base,0), V(summit,height,0)
+	local slope = CFrame.lookAt((a+b)/2,b)
+	local thickness = 9
+	local ramp = block(world,"Pass slope",slope.Position-slope.UpVector*(thickness/2),
+		V(540,thickness,(b-a).Magnitude+0.04),"819D6E",slope.Rotation)
+	ramp.Material = Enum.Material.Ground
+	local plateau = block(world,"Mountain shelf",
+		V((summit+district.max.X)/2,height/2,(district.min.Z+district.max.Z)/2),
+		V(district.max.X-summit,height,district.max.Z-district.min.Z),"718566")
+	plateau.Material = Enum.Material.Ground
+
+	local approach = region.links.pass.via[1]
+	local trailhead = model(world,"Mountain Pass trailhead")
+	block(trailhead,"Post",approach+V(0,3,-14),V(0.9,6,0.9),wood)
+	local board = block(trailhead,"Sign",approach+V(0,6,-14),V(13,2.3,0.4),"D9A956")
+	signText(board,region.links.pass.name)
+
+	local heights = {
+		{690,-290,116,128,100}, {794,-317,155,110,84}, {883,-320,118,82,72},
+		{715,210,140,105,118}, {805,222,180,119,105}, {1028,224,121,60,90},
+		{1060,231,160,145,95}, {1140,196,134,78,102},
+	}
+	for i, peak in heights do
+		local x,z,h,w,d = table.unpack(peak)
+		local rotation = CFrame.Angles(0,i*0.47,(i%2==0 and 1 or -1)*0.16)
+		local rock = block(world,"Mountain crag",V(x,height+h*0.18,z),V(w,h,d),"657076",rotation,Enum.PartType.Ball)
+		rock.Material = Enum.Material.Rock
+		local upper = block(world,"Upper scree",V(x,height+h*0.46,z),V(w*0.62,h*0.55,d*0.65),
+			i%2==0 and "B4B6AD" or "899196",rotation,Enum.PartType.Ball)
+		upper.Material = Enum.Material.Rock
+	end
+
+	local summitMarker = JourneyConfig.geography.ridge_overlook
+	local outlook = model(world,"ridge_overlook")
+	local p = summitMarker.position
+	block(outlook,"Lookout platform",p,V(14,0.4,13),"9B937E")
+	local marker = block(outlook,"Trail sign",p+V(0,3,-4),V(12,2,0.45),"D9A956")
+	signText(marker,summitMarker.name)
+	signText(marker,summitMarker.name,Enum.NormalId.Front)
+	block(outlook,"Sign post",p+V(0,1.4,-4),V(0.8,2.8,0.8),wood)
+end
+
 function Landscape.generate(region)
 	if workspace:FindFirstChild("LogisticsRegion") then return end
 	local world = model(workspace,"LogisticsRegion")
@@ -201,13 +257,14 @@ function Landscape.generate(region)
 	for _,child in spawnPad:GetChildren() do
 		if child:IsA("Decal") then child.Transparency = 1 end
 	end
-	block(world,"Sea",V(0,3,0),V(2048,5.9,2048),"339FBD")
+	block(world,"Sea",V(256,3,0),V(2560,5.9,2048),"339FBD")
 	block(world,"Meadow",V(-135,5,0),V(450,10,540),"92C960")
 	block(world,"Pasture",V(240,5,0),V(240,10,540),"91C860")
 	block(world,"River",V(105,3,0),V(30,6,540),"39BFD2")
 	for _,x in {90,120} do
 		block(world,"Bank",V(x,7,0),V(9,2,540),"ECD48B",CFrame.Angles(0,0,x==90 and -0.48 or 0.48))
 	end
+	mountainGround(world,region)
 
 	local paths = {}
 	local function trace(link, route, via, tint)
@@ -272,7 +329,7 @@ function Landscape.generate(region)
 			for i=1,5 do
 				block(site,"Log",p+V(-25,1.5,-i*4),V(19,3,3),"B67341",nil,Enum.PartType.Cylinder)
 			end
-		elseif id=="mine" then
+		elseif id=="mine" or id=="northmine" then
 			for i=-2,2 do
 				block(site,"Rock",p+V(i*10,2,24),V(16,38-math.abs(i)*9,21),"687182",CFrame.Angles(0,0,i*-0.19))
 			end
@@ -280,14 +337,25 @@ function Landscape.generate(region)
 			for _,s in {-1,1} do block(site,"Post",p+V(s*6,5,11),V(2,11,2),wood) end
 			local beam = block(site,"Lintel",p+V(0,11,11),V(16,2.6,3),"E5A94D")
 			signText(beam,node.name,Enum.NormalId.Front)
-		else
-			for i=-1,1 do
-				house(site,p+V(i*24,0,-42),cream,id=="kingston" and "386799" or "C44F36",i==0 and node.name or nil)
+		elseif id=="quarry" then
+			local face = p + V(0,0,-32)
+			for i = -2,2 do
+				local h = 17 - math.abs(i)*3
+				local ledge = block(site,"Quarry face",face+V(i*9,h/2,0),V(9,h,18),"858579")
+				ledge.Material = Enum.Material.Slate
+				block(site,"Cut stone stack",p+V(15,1.5,-14+i*3),V(6,3,2.6),"B4A894")
 			end
-			house(site,p+V(id=="kingston" and -25 or 39,0,14),"FFBB69",dark)
+			plaque(site,face+V(0,11,9.25),node.name)
+		elseif id=="rivercross" or id=="kingston" or id=="highridge" then
+			for i=-1,1 do
+				local roof = if id=="highridge" then "586676" elseif id=="kingston" then "386799" else "C44F36"
+				house(site,p+V(i*24,0,id=="highridge" and -54 or -42),cream,roof,i==0 and node.name or nil)
+			end
+			if id~="highridge" then house(site,p+V(id=="kingston" and -25 or 39,0,14),"FFBB69",dark) end
 			local arrival = p + V(0,0,16)
-			local post = block(site,"TravelPost",arrival+V(4,2,0),V(1,4,1),wood)
-			local panel = block(site,"Wayfinder",arrival+V(4,4.6,0),V(8,1.8,0.4),"E5A94D")
+			local postOffset = id=="highridge" and -10 or 4
+			local post = block(site,"TravelPost",arrival+V(postOffset,2,0),V(1,4,1),wood)
+			local panel = block(site,"Wayfinder",arrival+V(postOffset,4.6,0),V(8,1.8,0.4),"E5A94D")
 			panel.CanCollide = false
 			signText(panel,"Return to HQ")
 			signText(panel,"Return to HQ",Enum.NormalId.Front)
@@ -364,9 +432,11 @@ function Landscape.beginRoad(parent, points, bridgeSegment)
 	return sections
 end
 
-function Landscape.finishSection(part)
-	part.Name = "Dirt"
-	part.Color = Color3.fromHex("DFA965")
+function Landscape.finishSection(part, quality)
+	local gravel = quality == "gravel"
+	part.Name = gravel and "Gravel" or "Dirt"
+	part.Color = Color3.fromHex(gravel and "96958B" or "DFA965")
+	part.Material = gravel and Enum.Material.Pebble or Enum.Material.SmoothPlastic
 	part.Size = V(part.Size.X, 0.22, part.Size.Z)
 	part.Transparency = 0
 	part.CanCollide = true
@@ -393,6 +463,8 @@ function Landscape.loadCargo(cartModel, cargo, quantity, kind)
 			size, color, shape = V(5.8, 1.8, 1.8), "B37641", Enum.PartType.Cylinder
 		elseif cargo == "Iron ore" then
 			size, color, shape = V(2.4, 2.3, 2.8), "64748A", Enum.PartType.Block
+		elseif cargo == "Cut stone" then
+			size, color, shape = V(2.5, 2, 3.1), "ABA08E", Enum.PartType.Block
 		end
 		local localPosition = cargo == "Timber" and V(offset, 3.5, row) or V(offset, 3.8, row)
 		local rotation = cargo == "Timber" and CFrame.Angles(0, math.pi / 2, 0) or CFrame.Angles(0, i * 0.28, 0)

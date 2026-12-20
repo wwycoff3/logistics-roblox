@@ -8,7 +8,7 @@ function Roads.path(region, world, from, ids)
 		local link = region.links[id]
 		local alignment = world[id]:GetAttribute("Alignment") or "direct"
 		local via = alignment == "western" and link.alternate or link.via
-		local segment = {road = world[id], alignment = alignment, from = node}
+		local segment = {road = world[id], alignment = alignment, from = node, terrain = link.terrain or "flat"}
 		if link.from == node then
 			for _, point in via do
 				table.insert(points, point + Vector3.yAxis * 0.2)
@@ -29,13 +29,29 @@ function Roads.path(region, world, from, ids)
 	return points, segments
 end
 
+local function qualitySpec(tuning, quality)
+	local spec = tuning.roadQuality[quality]
+	return spec and spec.available and spec or tuning.roadQuality.unimproved
+end
+
+function Roads.routeAccess(tuning, world, route)
+	if route.requiresQuality then
+		local road = world[route.requiresQuality]
+		if qualitySpec(tuning, road:GetAttribute("Quality")).rank < tuning.roadQuality.graded.rank then
+			return false, "Grade the Mountain Pass before assigning this route."
+		end
+	end
+	return true
+end
+
 function Roads.multiplier(tuning, segment, improved)
 	if not segment then return 1 end
-	if segment.road.Name == improved then return tuning.roadQuality.graded.speed end
 	local quality = segment.road:GetAttribute("Quality")
 	if segment.alignment ~= (segment.road:GetAttribute("Alignment") or "direct") then quality = "unimproved" end
-	local spec = tuning.roadQuality[quality]
-	return (spec and spec.available and spec or tuning.roadQuality.unimproved).speed
+	if segment.road.Name == improved then
+		quality = if quality == "graded" or quality == "gravel" then "gravel" else "graded"
+	end
+	return qualitySpec(tuning, quality).speed * (tuning.terrain[segment.terrain] or tuning.terrain.flat)
 end
 
 function Roads.seconds(tuning, speed, points, segments, improved, nextPoint, position)
@@ -62,8 +78,7 @@ function Roads.estimate(tuning, vehicle, seconds, supply, demand)
 end
 
 function Roads.capacity(tuning, road)
-	local quality = tuning.roadQuality[road:GetAttribute("Quality")]
-	return (quality and quality.available and quality or tuning.roadQuality.unimproved).capacity
+	return qualitySpec(tuning, road:GetAttribute("Quality")).capacity
 end
 
 return Roads

@@ -70,6 +70,7 @@ function Fleet:addCart(company, kind, existing)
 	display:SetAttribute("VehicleType", kind)
 	display:SetAttribute("Callsign", ("%s %03d"):format(self.tuning.vehicles[kind].name, index))
 	display:SetAttribute("Status", "Idle")
+	display:SetAttribute("Node", company.depot)
 	display.Parent = company.cartDisplay
 
 	local cart = {model = model, display = display, company = company, status = "Idle", node = company.depot, id = id,
@@ -110,7 +111,7 @@ function Fleet:connector(from, to)
 		visited[current] = true
 		for id, link in self.region.links do
 			local nextNode = if link.from == current then link.to elseif link.to == current then link.from else nil
-			if nextNode and not visited[nextNode] then
+			if nextNode and not visited[nextNode] and Roads.routeAccess(self.tuning,self.world,{requiresQuality=link.requiresGrade and id}) then
 				local points, segments = self:path(current, {id})
 				local candidate = shortest + Roads.seconds(self.tuning, 1, points, segments)
 				if distance[nextNode] and candidate >= distance[nextNode] then continue end
@@ -279,8 +280,10 @@ function Fleet:restore(company, vehicles, now)
 	for index, saved in vehicles do
 		local cart = company.fleet[index]
 		cart.node = saved.node
+		cart.display:SetAttribute("Node",cart.node)
 		self.traffic:park(cart, saved.returning and self.routes[saved.route].to or cart.node)
 		setPaused(cart, saved.paused)
+		if saved.redeployTo then self:deploy(company,cart.id,saved.redeployTo,now) continue end
 		if not saved.route or (saved.removing and not saved.returning) then
 			cart.savedDisruption = nil
 			setPaused(cart, false)
@@ -322,6 +325,7 @@ function Fleet:snapshot(company)
 		end
 		vehicles[index] = {
 			kind = cart.kind, node = cart.node, paused = cart.paused == true, returning = returning,
+			redeployTo = cart.redeployTo,
 			name = cart.savedName or cart.name, removing = cart.removing,
 			disruption = cart.trip and cart.trip.state == "Booked" and table.clone(cart.trip.disruption)
 				or (cart.savedDisruption and table.clone(cart.savedDisruption)),
@@ -344,9 +348,29 @@ function Fleet:pause(company, cartId, paused, now)
 	return paused and "Cart paused." or "Cart resumed."
 end
 
+function Fleet:deploy(company, cartId, target, now)
+	local cart = company.cartsById[cartId]
+	if target~="ridge_depot" or not company.regionalDepot or company.regionalDepot.finish then
+		return "Establish the regional depot first."
+	end
+	if not cart or cart.route or cart.redeployTo or cart.status~="Idle" then return "Choose an idle, unassigned vehicle." end
+	if cart.node==target then return "The vehicle is already at Ridge Depot." end
+	local connector = self:connector(cart.node,target)
+	if not connector then return "No usable road connects this vehicle to the depot." end
+	makeMobile(cart)
+	cart.redeployTo = target
+	cart.display:SetAttribute("RedeployTo",target)
+	local points,segments = self:path(cart.node,connector)
+	self:setJourney(cart,"Deploying",points,segments)
+	return "Vehicle dispatched to Ridge Depot."
+end
+
 function Fleet:assign(company, cartId, routeId, now)
 	local cart, route = company.cartsById[cartId], self.routes[routeId]
 	if not cart or not route then return "Select a valid cart and freight route." end
+	if cart.redeployTo then return "Wait for this vehicle to reach Ridge Depot." end
+	local accessible, reason = Roads.routeAccess(self.tuning,self.world,route)
+	if not accessible then return reason end
 	local supply, demand = company.economy:market(route)
 	if not supply or not demand or demand.spec.payment <= 0 then return "This route has no freight market." end
 	if cart.route == route then
@@ -476,11 +500,20 @@ function Fleet:step(cart, now, dt)
 			self:updateETA(cart, now)
 		end
 		if not arrived then return end
+		if status=="Deploying" then
+			cart.node,cart.redeployTo = cart.redeployTo,nil
+			cart.display:SetAttribute("Node",cart.node)
+			cart.display:SetAttribute("RedeployTo",nil)
+			self.traffic:park(cart,cart.node)
+			setStatus(cart,"Idle")
+			return
+		end
 		if status == "Outbound" then
 			cart.phaseEnd = now + self.tuning.unloadingSeconds
 			setStatus(cart, "Unloading")
 		else
 			cart.node = route.from
+			cart.display:SetAttribute("Node",cart.node)
 			if status == "Returning" then
 				cart.company.economy:complete(cart.trip)
 				cart.trip = nil

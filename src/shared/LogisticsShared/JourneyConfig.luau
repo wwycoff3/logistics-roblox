@@ -2,7 +2,10 @@ local Config = {}
 Config.geography = {
 	world = {kind="Planet", name="Aster"},
 	mainland = {kind="Continent", name="Mainland", parent="world"},
-	starting = {kind="Region", name="Starting Region", parent="mainland"},
+	starting = {kind="Region", name="Agricultural Valley", parent="mainland"},
+	mountain = {kind="Region", name="Mountain District", parent="mainland"},
+	forest = {kind="Region", name="Forest", parent="mainland"},
+	coastal = {kind="Region", name="Coast", parent="mainland"},
 	Valley = {kind="Local area", parent="starting"},
 	Farmland = {kind="Local area", parent="starting"},
 	Highlands = {kind="Local area", parent="starting"},
@@ -20,15 +23,32 @@ Config.geography = {
 	crossing = {kind="Corridor", parent="starting"},
 	east = {kind="Corridor", parent="Highlands"},
 	survey = {kind="Landmark", parent="Valley", name="Old Survey Stone"},
+	highridge = {kind="Settlement", parent="mountain"},
+	northmine = {kind="Producer", parent="mountain"},
+	quarry = {kind="Producer", parent="mountain"},
+	ridge_depot = {kind="Location", parent="mountain"},
+	pass = {kind="Corridor", parent="mountain"},
+	ridge_mine = {kind="Corridor", parent="mountain"},
+	ridge_quarry = {kind="Corridor", parent="mountain"},
+	ridge_depot_road = {kind="Corridor", parent="mountain"},
+	ridge_overlook = {kind="Landmark", parent="mountain", name="Ridge Overlook", position=Vector3.new(703,62,-60)},
 }
 
 Config.entries = {
 	wagon_lead = {category="Technological", name="Horse Wagon workshop notes"},
+	gravel_lead = {category="Technological", name="Gravel Road engineering notes"},
 	pet_lead = {category="Companions", name="Dog adoption opportunity"},
 	survey = {category="Cultural", name="Old Survey Stone", reward={milestone="survey"}},
 }
 Config.starter = {"depot","headquarters","farm","rivercross","west","north","grain","grain_shortcut","grain_via_depot"}
-Config.towns = {"rivercross","kingston"}
+Config.towns = {"rivercross","kingston","highridge"}
+Config.regionalStages = {
+	{id="discover",name="Discover Highridge",requirement="Reach Highridge on foot or by riding a vehicle.",page="Map",target="highridge"},
+	{id="connect",name="Connect the mountain district",requirement="Complete grading on Mountain Pass.",page="Map",target="pass"},
+	{id="serve",name="Start interregional service",requirement="Deliver freight on an interregional route.",page="Routes",target="grain_to_highridge"},
+	{id="establish",name="Establish Ridge Depot",requirement="Build the depot at the Ridge Depot site.",page="Map",target="ridge_depot"},
+	{id="develop",name="Develop Highridge",requirement="Deliver 10 units of Valley grain to Highridge.",page="Routes",target="grain_to_highridge"},
+}
 Config.milestones = {
 	{id="company",name="Establish your company",requirement="Open your company profile.",category="Primary",page="Dispatch"},
 	{id="assignment",name="Dispatch your first vehicle",requirement="Assign a vehicle to a freight route.",category="Primary",page="Routes",target="grain_shortcut"},
@@ -54,6 +74,13 @@ Config.npcs = {
 	inventor = {name="Tess",role="Inventor",site="kingston",offset=Vector3.new(14,0,14),
 		dialogue="A wagon can take more freight on each trip. Build steady grain service and set aside the research credits.",
 		choices={{id="wagon",label="Review the wagon workshop notes",leads={"wagon_lead"},page="Technology"}}},
+	mountain_guide = {name="Rowan",role="Mountain guide",site="kingston",offset=Vector3.new(26,0,-13),
+		dialogue="Follow the trail east to Highridge. The quarry and North Mine are beyond town. Grade the pass before hauling freight between regions.",
+		choices={{id="pass",label="Mark the mountain district",leads={"mountain","pass","highridge","quarry","northmine"},page="Map",target="pass"}}},
+	ridge_engineer = {name="Iona",role="Road engineer",site="highridge",offset=Vector3.new(17,0,17),
+		dialogue="A graded pass gets freight moving. Gravel gives the road a firmer surface and leaves room for more traffic.",
+		choices={{id="gravel",label="Review the gravel road notes",leads={"gravel_lead"},page="Technology"},
+			{id="depot",label="Mark the depot site",leads={"ridge_depot","ridge_depot_road"},page="Map",target="ridge_depot"}}},
 }
 Config.surveyPosition = Vector3.new(-55,10,-18)
 

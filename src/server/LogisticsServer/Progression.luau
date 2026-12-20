@@ -1,4 +1,5 @@
 local Rules = require(game.ReplicatedStorage.LogisticsShared.TechnologyRules)
+local FreightConfig = require(script.Parent.FreightConfig)
 local Progression = {}
 Progression.__index = Progression
 
@@ -21,6 +22,7 @@ function Progression:publish()
 	local player = self.player
 	player:SetAttribute("DeliveredUnits", total)
 	player:SetAttribute("HorseUnlocked", self.company.horse)
+	player:SetAttribute("GravelUnlocked", self.company.gravel == true)
 	player:SetAttribute("Era", self.company.horse and "Horse Wagon" or self.region.start.era)
 end
 
@@ -36,16 +38,30 @@ function Progression:showWagons()
 	self.world[id]:SetAttribute("WagonFreightStand", true)
 end
 
-function Progression:record(id, quantity)
+function Progression:record(id, quantity, route)
 	local company = self.company
 	local count = (company.deliveredByTown[id] or 0) + quantity
 	company.deliveredByTown[id] = count
 	self.world[id]:SetAttribute("DeliveredUnits", count)
-	if count >= self.tuning.townGrowthUnits and not company.grownTowns[id] then
+	local qualifyingUnits, threshold = count, self.tuning.townGrowthUnits
+	if route and route.interregional then
+		local stats = company.regionalFreight or {}
+		company.regionalFreight = stats
+		local key = route.interregional
+		stats[key] = (stats[key] or 0) + quantity
+		if id=="highridge" and route.cargo=="Grain" then
+			stats.mountainGrain = (stats.mountainGrain or 0) + quantity
+		end
+	end
+	if id=="highridge" then
+		qualifyingUnits = company.regionalFreight and company.regionalFreight.mountainGrain or 0
+		threshold = FreightConfig.mountainGrowthGrain
+	end
+	if qualifyingUnits >= threshold and not company.grownTowns[id] then
 		company.grownTowns[id] = true
 		company.economy:expandDemand(id)
 		self:grow(id)
-		self.notify(self.region.nodes[id].name .. (id == "kingston" and " opened a grain market!" or " expanded its grain market."), "town", id)
+		self.notify(self.region.nodes[id].name .. (id == "kingston" and " opened a grain market!" or id == "highridge" and " opened the Valley stone trade!" or " expanded its grain market."), "town", id)
 	end
 	self:publish()
 end
@@ -73,6 +89,24 @@ function Progression:unlockHorse()
 	self.notify("Horse Wagon unlocked! " .. self.region.nodes[spec.showcaseTown].name .. " opened a wagon freight stand.",
 		"unlock", spec.showcaseTown)
 	return "Horse Wagon technology acquired. Purchase wagons in Vehicles."
+end
+
+function Progression:unlockGravel()
+	local company = self.company
+	if company.gravel then return "Gravel roads are already unlocked." end
+	local rows, eligible = Rules.gravel(self.tuning,function(kind,key)
+		if kind=="Milestone" then return company.journey.record.milestones[key] == true end
+		if kind=="Discovery" then return company.journey:level(key)>0 end
+		return math.max(0,company.credits-company.economy.reserved-company.economy.advance)
+	end)
+	if not eligible then
+		for _,row in rows do if not row.met then return row.text end end
+	end
+	company.gravel = true
+	company.economy:invest(self.tuning.gravelTechnology.price,"Research")
+	self:publish()
+	company.notify("Gravel Road technology unlocked","technology")
+	return "Choose a graded corridor on the map to build gravel."
 end
 
 return Progression

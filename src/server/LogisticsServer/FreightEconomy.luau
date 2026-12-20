@@ -222,7 +222,7 @@ function Economy:deliver(trip)
 		self:establishService(0, 0)
 	end
 	self:publish()
-	self.delivered(trip.route.to, trip.quantity)
+	self.delivered(trip.route.to, trip.quantity, trip.route)
 	self.notify(trip.quantity, trip.route.cargo, trip.payment, reward, repaid)
 end
 

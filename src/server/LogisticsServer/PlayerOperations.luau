@@ -26,7 +26,7 @@ function Ops.new(world, region, tuning, getCompany, notify)
 		local company = getCompany(player)
 		if company and self:atHeadquarters(player) then notify(player, "", "dispatch") end
 	end)
-	for _, id in {"rivercross", "kingston"} do
+	for _, id in {"rivercross", "kingston", "highridge"} do
 		local post = world[id].TravelPost
 		prompt(post, "Return to headquarters", function(player)
 			local company = getCompany(player)
@@ -103,7 +103,7 @@ end
 
 function Ops:travel(company, target)
 	if not self:atHeadquarters(company.player) then return "Use the dispatch map inside headquarters." end
-	if target == "rivercross" or target == "kingston" then
+	if target == "rivercross" or target == "kingston" or target == "highridge" or target == "ridge_depot" then
 		if not company.journey:travelAllowed(target) then return "Visit this town on foot to unlock travel." end
 		if teleport(company.player, self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)) then
 			company.excursion = true
