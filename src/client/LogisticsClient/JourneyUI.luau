@@ -73,6 +73,20 @@ function JourneyUI.objectives(menu, ctx)
 			end
 		end
 	end
+	menu:heading("RegionalObjectives", "Mountain expansion")
+	local hasNext = false
+	for _, stage in Config.regionalStages do
+		local done = JourneyUI.progress(ctx, "Stage_mountain_" .. stage.id) == true
+		local nextStage = not hasNext and not done
+		hasNext = hasNext or nextStage
+		menu:row("Stage_" .. stage.id, (done and "Complete: " or nextStage and "Next: " or "") .. stage.name
+			.. (done and "" or "\n" .. stage.requirement), nil, nextStage and "selected" or nil)
+		if not done and stage.page then
+			menu:row("StageLink_" .. stage.id, destinations[stage.page], function()
+				ctx.open(stage.page, stage.target)
+			end)
+		end
+	end
 end
 
 function JourneyUI.npc(menu, ctx, id)

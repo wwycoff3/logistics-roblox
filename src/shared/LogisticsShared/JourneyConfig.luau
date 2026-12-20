@@ -31,12 +31,14 @@ Config.geography = {
 	ridge_mine = {kind="Corridor", parent="mountain"},
 	ridge_quarry = {kind="Corridor", parent="mountain"},
 	ridge_depot_road = {kind="Corridor", parent="mountain"},
-	ridge_overlook = {kind="Landmark", parent="mountain", name="Ridge Overlook", position=Vector3.new(703,62,-60)},
+	ridge_overlook = {kind="Landmark", parent="mountain", name="Ridge Overlook", position=Vector3.new(703,62,-60),
+		description="Early surveyors marked the safest rise from this ledge. Their route became Mountain Pass."},
 }
 
 Config.entries = {
 	wagon_lead = {category="Technological", name="Horse Wagon workshop notes"},
 	gravel_lead = {category="Technological", name="Gravel Road engineering notes"},
+	ridge_overlook = {category="Cultural", name="Ridge Overlook", reward={milestone="ridge_history"}},
 	pet_lead = {category="Companions", name="Dog adoption opportunity"},
 	survey = {category="Cultural", name="Old Survey Stone", reward={milestone="survey"}},
 }
@@ -59,6 +61,7 @@ Config.milestones = {
 	{id="fleet",name="Expand your fleet",requirement="Purchase an additional vehicle.",category="Optional",page="Vehicles"},
 	{id="settlement",name="Visit a settlement",requirement="Walk into Rivercross or Kingston and discover its travel post.",category="Discovery",page="Map"},
 	{id="survey",name="Find the Old Survey Stone",requirement="Look between headquarters and the North road for the old survey marker.",category="Optional",page="Map"},
+	{id="ridge_history",name="Find the original pass survey",requirement="Visit Ridge Overlook above the pass.",category="Optional",page="Map",target="ridge_overlook"},
 	{id="horse",name="Unlock Horse Wagon technology",requirement="Establish recurring service, deliver 16 units and invest 400 available credits.",category="Primary",page="Technology"},
 	{id="pet",name="Adopt a companion",requirement="Find the dog near a town arrival point and adopt it.",category="Personal",page="Map"},
 	{id="town",name="Help a town grow",requirement="Deliver 20 freight units to one town.",category="Optional",page="Routes"},

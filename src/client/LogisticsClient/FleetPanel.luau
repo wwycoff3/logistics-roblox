@@ -57,6 +57,11 @@ local function description(ctx, cart)
 	if a.Removing then text ..= "\nLeaving at pickup"
 	elseif a.PendingRouteId then text ..= "\nNext • " .. title(ctx,ctx.routes[a.PendingRouteId])
 	elseif a.PauseRequested and status ~= "Paused" then text ..= "\nPausing at pickup" end
+	if a.RedeployTo and ctx.discovery(a.RedeployTo) > 0 then
+		text ..= "\nDeploying to " .. ctx.region.nodes[a.RedeployTo].name
+	elseif (status == "Idle" or status == "Paused") and a.Node and ctx.discovery(a.Node) > 0 then
+		text ..= "\nAt " .. ctx.region.nodes[a.Node].name
+	end
 	local nextAt = a.RepairUntil or (not a.PauseRequested and a.NextDepartureAt)
 	if nextAt then
 		local left = math.ceil(nextAt-workspace:GetServerTimeNow())
@@ -90,10 +95,14 @@ function Panels.Vehicles(menu,ctx)
 		local id, status = selected.Name,selected:GetAttribute("Status")
 		menu:row("Inspection",description(ctx,selected))
 		menu:row("RouteLink","Manage assignment in Routes",function() ctx.open("Routes",id) end)
+		if status == "Idle" and selected:GetAttribute("Node") and selected:GetAttribute("Node") ~= "ridge_depot"
+			and ctx.player:GetAttribute("RegionalDepotReady") then
+			menu:row("Deploy","Deploy to Ridge Depot",function() ctx.send("Deploy",id,"ridge_depot") end)
+		end
 		if status == "Disrupted" then
 			menu:row("RepairVehicle","Accelerate repair nearby • " .. ctx.tuning.disruption.price .. " cr",function() ctx.send("Repair",id) end)
 		end
-		if status ~= "Idle" and status ~= "Paused" then
+		if selected:GetAttribute("RouteId") and status ~= "Idle" and status ~= "Paused" then
 			menu:row("VisitVehicle","Travel and ride from HQ",function() ctx.open("Travel",id) end)
 		end
 		menu:row("Locate","Observe on Map",function() ctx.open("Map",id) end)
@@ -125,21 +134,34 @@ local function corridors(ctx,route)
 		end
 		local road = ctx.world[id]
 		local count,limit = road:GetAttribute("Assigned") or 0,Roads.capacity(ctx.tuning,road)
-		local quality = road:GetAttribute("State") == "Building" and "grading" or road:GetAttribute("Quality")
-		table.insert(lines,("%s • %s • %d/%d%s"):format(ctx.region.links[id].name,quality,count,limit,
+		local link = ctx.region.links[id]
+		local quality = road:GetAttribute("Quality") or "unimproved"
+		if road:GetAttribute("State") == "Building" then
+			quality ..= " → " .. (road:GetAttribute("TargetQuality") or "graded")
+		end
+		local terrain = link.terrain and (" • %s (%g×)"):format(link.terrain,ctx.tuning.terrain[link.terrain]) or ""
+		table.insert(lines,("%s • %s%s • %d/%d%s"):format(link.name,quality,terrain,count,limit,
 			count > limit and " OVER LIMIT" or (" • %d free"):format(limit-count)))
 	end
 	return table.concat(lines,"\n")
 end
 
+local function routeLock(ctx, route)
+	local access, reason = Roads.routeAccess(ctx.tuning,ctx.world,route)
+	if not access then return reason end
+	if route.requiresGrowth and not ctx.world[route.requiresGrowth]:GetAttribute("Expanded") then
+		return "Grow " .. ctx.region.nodes[route.requiresGrowth].name .. " to open this market"
+	end
+end
+
 local function routeDetail(menu,ctx,route,cart)
 	local spec = ctx.tuning.vehicles[cart:GetAttribute("VehicleType")]
 	local load, duration, revenue, net = estimate(ctx,route,spec)
-	local access = not route.requiresGrowth or ctx.world[route.requiresGrowth]:GetAttribute("Expanded")
-	menu:row("Estimate",title(ctx,route) .. "\n" .. corridors(ctx,route) .. (access and
+	local locked = routeLock(ctx,route)
+	menu:row("Estimate",title(ctx,route) .. "\n" .. corridors(ctx,route) .. (not locked and
 		("\n%s • ~%ds round trip • load %d/%d now\n%d revenue / %d cost • ~%.1f profit/min alone"):format(
-			spec.name,math.round(duration),load,spec.capacity,revenue,spec.tripCost,net) or "\nGrow Kingston to open this market"))
-	if access then
+			spec.name,math.round(duration),load,spec.capacity,revenue,spec.tripCost,net) or "\n" .. locked))
+	if not locked and not cart:GetAttribute("RedeployTo") then
 		local same = cart:GetAttribute("RouteId") == route.id
 		if not same or cart:GetAttribute("Removing") or cart:GetAttribute("PendingRouteId") then
 			menu:row("Assign",same and "Cancel pending change" or "Assign " .. cart:GetAttribute("Callsign"),function()
@@ -234,8 +256,7 @@ function Panels.Routes(menu,ctx)
 		end
 		local supply, demand = ctx.freight[route.from][route.cargo],ctx.freight[route.to][route.cargo]
 		local _,seconds,_,net = estimate(ctx,route,ctx.tuning.vehicles[selected:GetAttribute("VehicleType")])
-		local locked = route.requiresGrowth and not ctx.world[route.requiresGrowth]:GetAttribute("Expanded")
-		local text = locked and "Grow Kingston to open grain demand" or
+		local text = routeLock(ctx,route) or
 			("Stock %d • Demand %d (+%g/min)\n~%ds • ~%.1f profit/min alone"):format(supply:GetAttribute("Available"),
 				demand:GetAttribute("Available"),demand:GetAttribute("UnitsPerMinute"),math.round(seconds),net)
 		menu:row(route.id,title(ctx,route) .. "\n" .. text .. "\n" .. corridors(ctx,route),function() choose(route.id) end,

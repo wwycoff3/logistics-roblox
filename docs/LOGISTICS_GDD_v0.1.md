@@ -98,6 +98,8 @@ The world should have a recognizable identity, while individual journeys retain 
 
 ### Starting location
 
+E.5 confirms Agricultural Valley and the Mountain District as the first two playable regions. Mountain terrain is walkable before the company invests in freight access. Forest and Coast have regional identities for future development.
+
 Initially, companies start at a fixed location in the existing prototype region, including the depot/headquarters, Rivercross, Kingston and surrounding producers. A consistent start helps onboarding and balancing. In the future, players may choose a starting region with distinct geographic and commercial advantages.
 
 Regional themes such as agricultural valleys, forests, mountains and coastal areas are examples for future design, not a fixed world map.
@@ -209,6 +211,8 @@ NPCs should contextualize opportunities and make the world feel personal rather 
 
 ### Economy philosophy
 
+E.5 confirms that interregional trade can open new development while local markets remain viable. Reusable regional accomplishments track discovery, connection, service, company presence and development. A regional depot is a physical branch of the same company, with one primary headquarters and unified finances. The initial depot uses a predefined site and existing route and fleet operations.
+
 Keep decisions understandable at a glance. Financial reporting distinguishes revenue, operating expenses and profit from capital investments and cash flow. Advanced optimization can reward interested players, but economic complexity must not impede exploration, progression or casual enjoyment.
 
 Current tuning (prices, speeds, road capacity, disruption probabilities and milestone thresholds) lives in the current checkpoint specification and configuration, not the GDD. It is subject to playtest-driven adjustment.
@@ -290,3 +294,4 @@ The following need deliberate future decisions rather than assumptions:
 | Version | Date | Description |
 |---|---|---|
 | 0.1 | 2026-12-19 | Consolidated original vision, accepted prototype direction and confirmed post-E.3 product decisions. Proposed E.4 implementation scope remains separate. |
+| 0.1 E.5 addendum | 2026-12-19 | Recorded approved regional expansion, commercial access and unified regional depot decisions. Checkpoint E.5 governs current implementation. |

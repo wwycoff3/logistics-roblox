@@ -8,6 +8,8 @@ local Freight = require(modules.FreightConfig)
 local Infrastructure = require(modules.Infrastructure)
 local Depot = require(modules.RegionalDepot)
 local Landscape = require(modules.Landscape)
+local Storage = require(modules.CompanyStorage)
+local JourneyConfig = require(shared.JourneyConfig)
 local makeFixture = require(script.Parent.Parent.FleetFixture)
 
 local function fixture(data)
@@ -71,6 +73,15 @@ return function(t)
 		expect.truthy(c.journey.record.stages.mountain.serve and c.journey.record.stages.mountain.develop)
 		expect.falsy(c.journey.record.stages.mountain.discover)
 		expect.equal(c.economy.demand.highridge.Grain.spec.capacity,15)
+		f:pause(c,"cart_01",true,develop)
+		for i=1,5000 do
+			f:step(c.fleet[1],develop+i*.05,.05)
+			if c.economy.reserved==0 then break end
+		end
+		expect.equal(c.economy.reserved,0)
+		local ledger=c.player.Freight.Session
+		expect.truthy(ledger:GetAttribute("Operations")>0)
+		expect.equal(c.credits,500+ledger:GetAttribute("Freight")-ledger:GetAttribute("Operations"))
 		print("E5 timing from dispatch",first,develop)
 	end)
 	t.test("gravel research and upgrade retain capacity during work and charge once",function()
@@ -102,6 +113,41 @@ return function(t)
 		expect.equal(Roads.capacity(tuning,restoredWorld.grain),8)
 		expect.equal(restored.credits,270)
 	end)
+	t.test("mixed teams queue behind a disrupted interregional shipment",function()
+		local data=Data.new(101,region)
+		data.horse=true
+		local c,f,w=fixture(data)
+		for _,id in {"west","north","crossing","pass"} do readyRoad(w,id) end
+		f:addCart(c,"horse")
+		f:assign(c,"cart_01","grain_to_highridge",0)
+		f:assign(c,"cart_02","grain_to_highridge",0)
+		local ox,horse = c.fleet[1],c.fleet[2]
+		local forced,queued = false,false
+		local stopped
+		for i=1,8000 do
+			local now = i*.05
+			c.economy:update(now)
+			for _,cart in c.fleet do f:step(cart,now,.05) end
+			if not forced and ox.status=="Outbound" and ox.lane then
+				local section = ox.segments[ox.nextPoint-1]
+				if section and section.road==w.pass and ox.lane[ox]>75 then
+					ox.trip.disruption={delay=0}
+					forced=true
+				end
+			end
+			if forced and ox.status=="Disrupted" and horse.lane and horse.lane==ox.lane and horse.shown=="Queued" then
+				if stopped then
+					expect.equal(horse.travelPosition,stopped)
+					queued=true
+				end
+				stopped=horse.travelPosition
+			end
+			if queued and c.economy.freightRevenue>=132 then break end
+		end
+		expect.truthy(queued)
+		expect.truthy(c.economy.freightRevenue>=132)
+		expect.equal(c.economy.freightRevenue,c.regionalFreight.mountainGrain*22)
+	end)
 	t.test("depot establishment, transit restore and deployment never pay freight",function()
 		local c,f,w = fixture()
 		local depot = Depot.place(w,region,tuning,function() return nil end,{})
@@ -121,6 +167,13 @@ return function(t)
 		expect.equal(saved.vehicles[1].redeployTo,"ridge_depot")
 		expect.equal(saved.regionalDepot.remaining,0)
 		expect.truthy(Data.valid(saved,101,region,tuning,Freight))
+		local store = Storage.new(Storage.localAdapter(),{attempts=1,leaseSeconds=60,clock=function() return 30 end})
+		local function valid(data) return Data.valid(data,101,region,tuning,Freight) end
+		local _,session = store:load(101,function() return saved end,valid)
+		expect.truthy(store:save(session,saved,true))
+		saved = store:load(101,function() error("Missing leased profile") end,valid)
+		c,f = fixture(saved)
+		expect.equal(c.fleet[1].redeployTo,"ridge_depot")
 		for i=1,10000 do
 			f:step(c.fleet[1],30+i*.05,.05)
 			if not c.fleet[1].redeployTo then break end
@@ -141,6 +194,10 @@ return function(t)
 		expect.falsy(c.journey:travelAllowed("ridge_depot"))
 		expect.equal(c.journey:level("mountain"),0)
 		expect.equal(w.grain:GetAttribute("Quality"),"graded")
+		expect.equal(c.credits,321)
+		c.journey:visit(JourneyConfig.geography.ridge_overlook.position)
+		expect.truthy(c.journey.record.milestones.ridge_history)
+		expect.falsy(c.journey:discover("ridge_overlook",2,"visit"))
 		expect.equal(c.credits,321)
 		local fresh=Data.new(101,region)
 		expect.falsy(fresh.gravel)

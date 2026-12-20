@@ -162,6 +162,11 @@ function Management:Technology()
 		if kind == "Services" then return ctx.freight:FindFirstChild("StarterService") and 1 or 0 end
 		return player:GetAttribute(kind) or 0
 	end)
+	local gravelRequirements, gravelEligible = TechnologyRules.gravel(tuning, function(kind, key)
+		if kind == "Milestone" then return JourneyUI.progress(ctx, "M_" .. key) == true end
+		if kind == "Discovery" then return ctx.discovery(key) > 0 end
+		return player:GetAttribute(kind) or 0
+	end)
 	for _,branch in tuning.technology do
 		self:heading(branch.title,branch.title:upper())
 		for _,node in branch.nodes do
@@ -170,7 +175,9 @@ function Management:Technology()
 			local road, vehicle = tuning.roadQuality[id],tuning.vehicles[id]
 			local future = node.future or (road and not road.available)
 			local unlocked = node.starting or (id == "horse" and player:GetAttribute("HorseUnlocked"))
-			local state = future and "Future" or unlocked and "Unlocked" or (id == "horse" and not eligible) and "Locked" or "Available"
+				or (id == "gravel" and player:GetAttribute("GravelUnlocked"))
+			local locked = (id == "horse" and not eligible) or (id == "gravel" and not gravelEligible)
+			local state = future and "Future" or unlocked and "Unlocked" or locked and "Locked" or "Available"
 			local text = (node.requires and ("↓  From " .. titles[node.requires] .. "\n") or "") .. node.title .. "   •   " .. state
 			if road then
 				text ..= ("\n%g× travel speed   •   %d vehicles"):format(road.speed,road.capacity)
@@ -185,6 +192,15 @@ function Management:Technology()
 				end
 				if (JourneyUI.progress(ctx, "D_wagon_lead") or 0) > 0 then
 					self:row("WagonLead", "Workshop notes discovered at Kingston.")
+				end
+			elseif id == "gravel" and not unlocked then
+				for i, requirement in gravelRequirements do
+					local status = requirement.met and "Met: " or "Required: "
+					self:row("GravelRequirement_" .. i, status .. requirement.text)
+				end
+				if gravelEligible then
+					self:row("UnlockGravel", ("Research Gravel Road • %d cr"):format(tuning.gravelTechnology.price),
+						function() ctx.send("UnlockGravel") end)
 				end
 			end
 			if id == "horse" and eligible and not unlocked then

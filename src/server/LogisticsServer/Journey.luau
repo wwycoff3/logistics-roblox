@@ -156,7 +156,9 @@ function Journey:refreshRegions(quiet)
 		for _,stage in Config.regionalStages or {} do
 			if flags[stage.id] and not stages[stage.id] then
 				stages[stage.id] = true
-				if not quiet then self.company.notify("Mountain Region • "..stage.name,"achievement",stage.id) end
+				if not quiet then
+					self.company.notify(self.region.regions[id].name.." • "..stage.name,"achievement",stage.id)
+				end
 			end
 			if stages[stage.id] then self.folder:SetAttribute("Stage_"..id.."_"..stage.id,true) end
 		end

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-E.5 implementation is in progress over E.4 commit `0d0cd22`. The E.4 baseline passed 35/35 in private Studio with cloud saves disabled. Six new E.5 cases and all prior regressions passed **41/41** with the E.5 server and shared source loaded. Simulated first interregional grain delivery was 63.75 seconds after dispatch on a pregraded network. Highridge development followed at 480.55 seconds. Resume by syncing the E.5 client, then checking live traversal, map, commerce and depot in private Studio.
+E.5 is implemented and synced to the private Studio edit session. Server foundations are committed as `f68907c`. The E.4 baseline passed 35/35 and the final E.5 suite passed **42/42**. The live probe completed a paid interregional delivery, gravel and depot construction, and restored an isolated cloud fixture before authorized reset. Studio's original scope and simulator settings were restored. See [Checkpoint E.5](docs/Checkpoint-E5.md) for actual measurements and the manual checklist.
 
 E.4 builds on E.3 commit `5371b12`. The E.3 baseline passed 29/29 tests again in private Studio with in-memory saves. E.3 human acceptance and physical mobile retesting remain pending. See the [E.3 checkpoint](docs/Checkpoint-E3.md).
 
@@ -17,6 +17,6 @@ E.4 gameplay is committed as `f58f9bd` and synced to private Studio. Final regre
 
 ## Remaining checks
 
-- Run product-owner acceptance for E.4 on desktop and physical mobile. Use the [E.4 checklist](docs/Checkpoint-E4.md#manual-playtest-checklist). Check newcomer pacing, direct world visuals and touch dialogue. Studio's desktop capture appeared dark after leaving the map and did not establish the cause.
+- Run product-owner acceptance on desktop and physical mobile using the [E.5 checklist](docs/Checkpoint-E5.md#manual-desktop-and-mobile-checklist). Record newcomer timing, map legibility, touch dialogue, and regional freight pacing.
 - Run live purchase eligibility and request replay, real text filtering, cloud rejoin and reset when those systems change. The detached runner does not automate those entry points.
 - Start the next increment from the instructions in [AGENTS.md](AGENTS.md). Record the commit or dirty paths, targeted checks, and exact resume action here before pausing. Run the [full suite](TESTING.md#unit-and-simulation-tests) before checkpoint handoff.

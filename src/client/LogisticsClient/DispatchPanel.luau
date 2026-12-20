@@ -1,10 +1,13 @@
 local JourneyConfig = require(game:GetService("ReplicatedStorage").LogisticsShared.JourneyConfig)
+local Region = require(game:GetService("ReplicatedStorage").LogisticsShared.Region)
 
 local Dispatch = {}
 Dispatch.__index = Dispatch
 
 local function project(pos)
-	return Vector2.new((pos.X+365)/720,(pos.Z+210)/425)
+	local valley, mountain = Region.regions.starting, Region.regions.mountain
+	return Vector2.new(0.04 + 0.92*(pos.X-valley.min.X)/(mountain.max.X-valley.min.X),
+		0.08 + 0.84*(pos.Z-mountain.min.Z)/(mountain.max.Z-mountain.min.Z))
 end
 
 local function pin(ctx,map,label,pos,page,id)
@@ -30,14 +33,19 @@ local function makeMap(ctx,parent)
 	Instance.new("UICorner",map)
 	local river = Instance.new("Frame")
 	river.BorderSizePixel = 0
-	river.Size,river.Position = UDim2.fromScale(30/720,1),UDim2.fromScale(455/720,0)
+	local riverWest = project(Vector3.new(90,0,0)).X
+	local riverEast = project(Vector3.new(120,0,0)).X
+	river.Size,river.Position = UDim2.fromScale(riverEast-riverWest,1),UDim2.fromScale(riverWest,0)
 	river.BackgroundColor3, river.Parent = Color3.fromHex("4F9EB9"),map
-	local labels = {depot="HQ",rivercross="RC",kingston="K",mill="M",mine="I",farm="F"}
+	local labels = {depot="HQ",rivercross="RC",kingston="K",mill="M",mine="I",farm="F",
+		highridge="HR",northmine="N",quarry="Q",ridge_depot="RD"}
 	local locations = {}
 	for id,node in ctx.region.nodes do
 		locations[id] = pin(ctx,map,labels[id],project(node.pos),"Map",id)
 	end
 	locations.survey = pin(ctx,map,"S",project(JourneyConfig.surveyPosition),"Map","survey")
+	local overlook = JourneyConfig.geography.ridge_overlook
+	locations.ridge_overlook = pin(ctx,map,"O",project(overlook.position),"Map","ridge_overlook")
 	return {frame = map, locations = locations, links = {}, dots = {}}
 end
 
@@ -72,7 +80,8 @@ local function update(ctx,board)
 		for _,segment in parts.lines do
 			local line = segment.part
 			local delta = segment.delta * board.frame.AbsoluteSize
-			line.Size = UDim2.fromOffset(delta.Magnitude+1,road:GetAttribute("Quality") == "graded" and 6 or 3)
+			local quality = road:GetAttribute("Quality")
+			line.Size = UDim2.fromOffset(delta.Magnitude+1,quality == "gravel" and 8 or quality == "graded" and 6 or 3)
 			line.Rotation = math.deg(math.atan2(delta.Y,delta.X))
 			line.BackgroundColor3 = road:GetAttribute("State") == "Building" and Color3.fromHex("C15928")
 				or (road:GetAttribute("Assigned") or 0) > 0 and ctx.teal or Color3.fromHex("95714E")
@@ -159,14 +168,24 @@ function Dispatch:refresh(menu)
 	menu.index += 1
 	update(ctx,self.board)
 	menu:row("CompanySummary",self:status())
-	menu:row("Legend","Blue pins are known. Green pins are explored. Teal lines carry assignments. Thick lines are graded. Orange marks road work.")
-	menu:row("StrategicMap","Open regional map",function() ctx.open("Map") end)
+	menu:row("Legend","Blue pins are known. Green pins are explored. Teal lines carry assignments. Thicker lines mark graded and gravel roads. Orange marks road work.")
+	menu:row("StrategicMap","Open regional map",function() ctx.open("Map","regions") end)
+	local depot, canBuild = ctx.regionalDepot()
+	if depot then
+		local site = ctx.tuning.regionalDepot.id
+		menu:row("RegionalDepot","Ridge Depot • " .. depot,function() ctx.open("Map",site) end)
+		if canBuild then
+			menu:row("BuildRegionalDepot","Build Ridge Depot",function() ctx.send("BuildDepot",site) end)
+		elseif ctx.travelAllowed(site) then
+			menu:row("TravelRegionalDepot","Travel from HQ to Ridge Depot",function() ctx.open("Travel",site) end)
+		end
+	end
 	if ctx.discovery("grain_to_kingston") > 0 then
 		menu:row("Market",ctx.world.kingston:GetAttribute("Expanded") and "Kingston now accepts grain  →  Routes"
 			or "Grow Kingston to open grain demand  →  Routes",function() ctx.open("Routes","grain_to_kingston") end)
 	end
 	local locked = 0
-	for _,id in {"rivercross","kingston"} do
+	for _,id in JourneyConfig.towns do
 		if ctx.travelAllowed(id) then
 			menu:row("Travel_"..id,"Travel from HQ to " .. ctx.region.nodes[id].name,function() ctx.open("Travel",id) end)
 		else

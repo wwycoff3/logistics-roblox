@@ -1,7 +1,7 @@
 # logistics-roblox
 A Roblox transportation tycoon spanning animal-powered freight to interplanetary logistics.
 
-The current private prototype is [Checkpoint E.4](docs/Checkpoint-E4.md). It adds a discovery map, interactive guides, company milestones and guided objectives to the existing freight and company simulation.
+The current private prototype is [Checkpoint E.5](docs/Checkpoint-E5.md). Explore Mountain District, connect its freight markets, and establish Ridge Depot while managing one company from the original valley headquarters.
 
 ## Studio layout
 
