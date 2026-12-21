@@ -32,6 +32,7 @@ catalog.Name = "Catalog"
 local ox = fleet.template:Clone()
 ox.Name, ox.Parent = "ox", catalog
 landscape.horseWagon(catalog, Vector3.zero).Name = "horse"
+landscape.caravanLeader(catalog, Vector3.zero).Name = "caravan"
 catalog.Parent = shared
 local active
 local shuttingDown = false
@@ -126,7 +127,8 @@ local function initialize(player)
 		companion = data.companion,
 		depot = region.start.depot, fleet = {}, cartsById = {}, nextRequest = 0, lastRequestId = 0,
 		revenueNotified = data.economy.revenue >= tuning.notifications.revenueMilestone,
-		horse = data.horse, gravel = data.gravel == true, regionalFreight = data.regionalFreight or {}, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
+		horse = data.horse, caravanUnlocked = data.caravanUnlocked == true, gravel = data.gravel == true,
+		regionalFreight = data.regionalFreight or {}, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
 		landscape = landscape, notify = function(...) milestone:FireClient(player, ...) end,
 	}
 	local now = workspace:GetServerTimeNow()
@@ -176,6 +178,7 @@ end
 local function buyVehicle(company, kind)
 	local vehicle = tuning.vehicles[kind]
 	if kind == "horse" and not company.horse then return "Unlock Horse Wagon technology first." end
+	if kind == "caravan" and not company.caravanUnlocked then return "Unlock Caravan Transportation first." end
 	if not company.economy:canInvest(vehicle.price) then
 		return "Not enough available credits for this vehicle."
 	end
@@ -210,10 +213,16 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		message = buyVehicle(company, "ox")
 	elseif action == "BuyWagon" and target == nil and value == nil then
 		message = buyVehicle(company, "horse")
+	elseif action == "BuyCaravan" and target == nil and value == nil then
+		message = buyVehicle(company, "caravan")
 	elseif action == "UnlockHorse" and target == nil and value == nil then
 		message = company.progression:unlockHorse()
 	elseif action == "UnlockGravel" and target == nil and value == nil then
 		message = company.progression:unlockGravel()
+	elseif action == "UnlockCaravan" and target == nil and value == nil then
+		message = company.progression:unlockCaravan()
+	elseif (action == "AddSupport" or action == "RemoveSupport") and type(target) == "string" and type(value) == "string" then
+		message = fleet:editFormation(company, target, value, action == "AddSupport")
 	elseif action == "BuildDepot" and target == tuning.regionalDepot.id and value == nil then
 		message = depot:build(company,now)
 	elseif action == "Deploy" and type(target)=="string" and value==tuning.regionalDepot.id then

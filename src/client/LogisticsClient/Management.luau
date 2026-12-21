@@ -162,11 +162,14 @@ function Management:Technology()
 		if kind == "Services" then return ctx.freight:FindFirstChild("StarterService") and 1 or 0 end
 		return player:GetAttribute(kind) or 0
 	end)
-	local gravelRequirements, gravelEligible = TechnologyRules.gravel(tuning, function(kind, key)
+	local function readRequirement(kind, key)
 		if kind == "Milestone" then return JourneyUI.progress(ctx, "M_" .. key) == true end
 		if kind == "Discovery" then return ctx.discovery(key) > 0 end
+		if kind == "Stage" then return ctx.journey:GetAttribute("Stage_mountain_" .. key) == true end
 		return player:GetAttribute(kind) or 0
-	end)
+	end
+	local gravelRequirements, gravelEligible = TechnologyRules.gravel(tuning, readRequirement)
+	local caravanRequirements, caravanEligible = TechnologyRules.caravan(tuning, readRequirement)
 	for _,branch in tuning.technology do
 		self:heading(branch.title,branch.title:upper())
 		for _,node in branch.nodes do
@@ -176,11 +179,15 @@ function Management:Technology()
 			local future = node.future or (road and not road.available)
 			local unlocked = node.starting or (id == "horse" and player:GetAttribute("HorseUnlocked"))
 				or (id == "gravel" and player:GetAttribute("GravelUnlocked"))
+				or (id == "caravan" and player:GetAttribute("CaravanUnlocked"))
 			local locked = (id == "horse" and not eligible) or (id == "gravel" and not gravelEligible)
+				or (id == "caravan" and not caravanEligible)
 			local state = future and "Future" or unlocked and "Unlocked" or locked and "Locked" or "Available"
 			local text = (node.requires and ("↓  From " .. titles[node.requires] .. "\n") or "") .. node.title .. "   •   " .. state
 			if road then
 				text ..= ("\n%g× travel speed   •   %d vehicles"):format(road.speed,road.capacity)
+			elseif id == "caravan" then
+				text ..= ("\nCombine a leader and support vehicles for interregional freight. Leader %d cr."):format(vehicle.price)
 			elseif vehicle then
 				text ..= ("\nHaul %d units at %d studs/s   •   Buy for %d"):format(vehicle.capacity,vehicle.speed,vehicle.price)
 			end
@@ -202,11 +209,22 @@ function Management:Technology()
 					self:row("UnlockGravel", ("Research Gravel Road • %d cr"):format(tuning.gravelTechnology.price),
 						function() ctx.send("UnlockGravel") end)
 				end
+			elseif id == "caravan" and not unlocked then
+				for i, requirement in caravanRequirements do
+					local status = requirement.met and "Met: " or "Required: "
+					self:row("CaravanRequirement_" .. i, status .. requirement.text)
+				end
+				if caravanEligible then
+					self:row("UnlockCaravan", ("Research Caravan Transportation • %d cr"):format(tuning.caravanTechnology.price),
+						function() ctx.send("UnlockCaravan") end)
+				end
 			end
 			if id == "horse" and eligible and not unlocked then
 				self:row("UnlockHorse","Research Horse Wagon • " .. spec.price .. " cr",function() ctx.send("UnlockHorse") end)
 			elseif id == "horse" and unlocked then
 				self:row("Shop","View wagons",function() ctx.open("Vehicles") end)
+			elseif id == "caravan" and unlocked then
+				self:row("CaravanShop","Manage caravans in Vehicles",function() ctx.open("Vehicles") end)
 			elseif id == "graded" and not future then
 				self:row("Grade",("No research • Build on Map\nDirect %d cr   /   Western %d cr on grain shortcut"):format(
 					tuning.roadAlignments.direct.cost,tuning.roadAlignments.western.cost),function() ctx.open("Map") end)

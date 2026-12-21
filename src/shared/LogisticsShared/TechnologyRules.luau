@@ -34,4 +34,14 @@ function Rules.gravel(tuning, read)
 	},read)
 end
 
+function Rules.caravan(tuning, read)
+	local price = tuning.caravanTechnology.price
+	return Rules.evaluate({
+		{kind="Milestone",key="service",label="Establish recurring grain service."},
+		{kind="Discovery",key="highridge",label="Discover Highridge."},
+		{kind="Stage",key="connect",label="Complete grading on Mountain Pass."},
+		{kind="AvailableCredits",minimum=price,label=("Set aside available credits (%d/%d)."):format(read("AvailableCredits"),price)},
+	},read)
+end
+
 return Rules

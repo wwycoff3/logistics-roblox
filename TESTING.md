@@ -19,6 +19,7 @@ These run independently of Codex. All test files are ModuleScripts. In Studio, c
 | E.4 source | E.3 case modules plus `CheckpointE4_Test` | 35 |
 | E.5 source plus playtest fixes | E.4 case modules plus `CheckpointE5_Test` | 44 |
 | E.6 Phase 1 | E.5 case modules plus `CheckpointE6_Test` | 46 |
+| E.6 Phase 2 | Phase 1 plus `CaravanFleet_Test`, `CaravanPersistence_Test` and `CaravanRide_Test` | 56 |
 
 The companion suite depends on E.3 game modules. Use the E.2 file from the E.2 source revision for a clean E.2 checkout. Keep fixtures outside `Cases`.
 
@@ -48,6 +49,8 @@ Exercise the real server/client entry points when a checkpoint affects them. Che
 Record the revision or dirty source, place and adapter, command, expected and actual result, pass/fail/blocked/untested status, and relevant logs. Record visual evidence and viewport if applicable. Leave production code and expected results untouched during a QA run.
 
 For the E.6 geographical round trip, dispatch the starter cart and adopt the dog before using the Mountain Pass prompt east of Kingston. Walk along the overland pass, enter Highridge and confirm the local discovery. Leave via the local gateway west of Highridge, run across the overland road and enter the Valley. Check that the camera zoom and dog recover at each end and the starter cart continues its freight cycle. Time avatar travel separately from locating the gateways.
+
+Run `RunUnitTest("Caravan", 20)` for formation membership, weighted corridor capacity, pending redirects, saved returns and overland boarding. In Play, research Caravan Transportation, buy a leader, attach an idle ox, and verify that the ox cannot be dispatched independently. Dispatch the leader across the pass, approach its overland wagon, board, and observe the journey status. Dismount and reconcile the freight ledger after the leader returns. Keep cloud disabled for synthetic in-memory profiles.
 
 ## Manual and visual playtests
 

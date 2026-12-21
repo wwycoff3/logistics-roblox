@@ -157,6 +157,21 @@ function Landscape.horseWagon(parent, pos)
 	return wagon
 end
 
+function Landscape.caravanLeader(parent, pos)
+	local wagon = Landscape.horseWagon(parent, pos)
+	wagon.Name = "CaravanLeader"
+	for _, name in {"Bench", "Tailgate"} do wagon[name].Color = Color3.fromHex("77432F") end
+	for _, x in {-3.6, 3.6} do
+		for _, z in {-1, 6.5} do
+			block(wagon, "Canopy post", pos + V(x, 5, z), V(0.38, 5.1, 0.38), dark)
+		end
+	end
+	block(wagon, "Saffron canvas", pos + V(0, 7.7, 2.7), V(8.2, 0.6, 8.4), "DCAD59")
+	block(wagon, "Penant mast", pos + V(3.4, 8.1, -1), V(0.22, 5.2, 0.22), dark)
+	block(wagon, "Caravan pennant", pos + V(3.4, 9.8, 0.2), V(0.15, 1.4, 2.3), "A04132")
+	return wagon
+end
+
 function Landscape.growTown(town, pos, id)
 	if town:FindFirstChild("FreightMarket") then return end
 	local market = model(town, "FreightMarket")
@@ -470,6 +485,7 @@ function Landscape.workPost(parent, position)
 end
 
 function Landscape.loadCargo(cartModel, cargo, quantity, kind)
+	if kind == "caravan" then kind = "horse" end
 	local load = model(cartModel, "Cargo")
 	load.WorldPivot = cartModel:GetPivot()
 	for i = 1, quantity do

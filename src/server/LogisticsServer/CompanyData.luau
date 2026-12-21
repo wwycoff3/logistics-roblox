@@ -20,6 +20,7 @@ function Data.migrate(data, region)
 	if not data.journey then data.journey = Journey.initial(region,true) end
 	data.journey.stages = data.journey.stages or {}
 	if data.gravel == nil then data.gravel = false end
+	if data.caravanUnlocked == nil then data.caravanUnlocked = false end
 	data.regionalFreight = data.regionalFreight or {}
 	if data.companion then return end
 	local towns = region.adoptionTowns
@@ -62,12 +63,53 @@ local function graded(road)
 	return road == true or (road and (road.open or road.target == "gravel" or road.remaining == 0))
 end
 
+-- Membership lives only on the leader. Validate references after checking every
+-- vehicle so order in the fleet never determines whether a support can join.
+local function validCaravans(data, routes, tuning)
+	local byId, claimed = {}, {}
+	for index, vehicle in data.vehicles do
+		byId[("cart_%02d"):format(index)] = vehicle
+	end
+	for _, leader in data.vehicles do
+		if leader.kind ~= "caravan" then
+			if leader.supports ~= nil then return false end
+			continue
+		end
+		if not data.caravanUnlocked or leader.redeployTo or (leader.paused and not leader.route) then return false end
+		if leader.route and not routes[leader.route].interregional then return false end
+		if leader.pending and not routes[leader.pending].interregional then return false end
+		-- Only the local Rivercross contract can belong to the starter service.
+		if leader.returning and leader.returning.service then return false end
+
+		local supports = leader.supports
+		if supports == nil then supports = {} end
+		if type(supports) ~= "table" or #supports > tuning.caravanTechnology.maxSupports then return false end
+		if leader.route and #supports == 0 then return false end
+		local count = 0
+		for slot, id in supports do
+			if not integer(slot) or slot < 1 or slot > #supports or type(id) ~= "string" or claimed[id] then
+				return false
+			end
+			local cart = byId[id]
+			if not cart or (cart.kind ~= "ox" and cart.kind ~= "horse") or cart.node ~= leader.node
+				or cart.paused or cart.route or cart.redeployTo then return false end
+			-- The vehicle checks already require a route for pending work, a
+			-- disruption, removal or return debt. A support cannot carry any.
+			claimed[id] = true
+			count += 1
+		end
+		if count ~= #supports then return false end
+	end
+	return true
+end
+
 function Data.valid(data, ownerId, region, tuning, config)
 	if type(data) ~= "table" or data.version ~= VERSION or data.ownerId ~= ownerId
 		or not number(data.credits) or type(data.horse) ~= "boolean" or not validName(data.name) then return false end
 
 	if data.journey ~= nil and not Journey.valid(data.journey,region) then return false end
 	if data.gravel ~= nil and type(data.gravel) ~= "boolean" then return false end
+	if data.caravanUnlocked ~= nil and type(data.caravanUnlocked) ~= "boolean" then return false end
 	local freight = data.regionalFreight
 	if freight ~= nil then
 		if type(freight) ~= "table" then return false end
@@ -159,6 +201,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 			or (disruption.paid ~= nil and type(disruption.paid) ~= "boolean")) then return false end
 	end
 	return count == #vehicles and vehicles[1].kind == "ox" and data.credits >= reserved
+		and validCaravans(data, routes, tuning)
 end
 
 function Data.capture(company, projects, world, region, now, fleet)
@@ -173,6 +216,7 @@ function Data.capture(company, projects, world, region, now, fleet)
 		journey = journey and {discoveries=discoveryCopy, stages=stageCopy,
 			milestones=table.clone(journey.milestones), legacyTravel=journey.legacyTravel},
 		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
+		caravanUnlocked = company.caravanUnlocked == true,
 		gravel = company.gravel == true, regionalFreight = table.clone(company.regionalFreight or {}),
 		regionalDepot = depot and {remaining = math.max(0, (depot.finish or now) - now)},
 		name = company.savedName or company.name,

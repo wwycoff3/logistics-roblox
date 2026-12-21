@@ -2,6 +2,7 @@ local TextService = game:GetService("TextService")
 local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
 local Geography = require(game.ReplicatedStorage.LogisticsShared.Geography)
 local Overland = require(script.Parent.Overland)
+local OverlandVehicles = require(script.Parent.OverlandVehicles)
 local Ops = {}
 Ops.__index = Ops
 
@@ -40,6 +41,10 @@ function Ops.new(world, region, tuning, getCompany, notify)
 	local overland = Overland.place(world, region, function(player, gateId, source)
 		local company = getCompany(player)
 		if company then self:crossGateway(company, gateId, source, getCompany) end
+	end)
+	self.overlandVehicles = OverlandVehicles.new(overland, region, world, tuning, function(player, cart)
+		local company = getCompany(player)
+		if company then self:boardOverland(company, cart) end
 	end)
 	world.Destroying:Connect(function() overland:Destroy() end)
 	world:SetAttribute("ClockEpoch", workspace:GetServerTimeNow())
@@ -84,13 +89,41 @@ function Ops:dismount(company, placeBeside)
 	company.rider = nil
 	local player = company.player
 	player:SetAttribute("RidingVehicle", nil)
+	player:SetAttribute("CaravanDestination", nil)
+	player:SetAttribute("CaravanProgress", nil)
+	player:SetAttribute("CaravanStatus", nil)
+	player:SetAttribute("CaravanETA", nil)
 	if rider.root.Parent then
-		if placeBeside and player.Character == rider.root.Parent and rider.cart.model.Parent then
-			player.Character:PivotTo(rider.cart.model:GetPivot() * CFrame.new(6, 3.5, 1))
+		if placeBeside and player.Character == rider.root.Parent then
+			if rider.overland and rider.landing then
+				player.Character:PivotTo(CFrame.new(rider.landing))
+			elseif not rider.overland and rider.cart.model.Parent then
+				player.Character:PivotTo(rider.cart.model:GetPivot() * CFrame.new(6, 3.5, 1))
+			end
 		end
 		rider.root.Anchored = false
 	end
 	self:setRunning(company, false)
+end
+
+function Ops:startRide(company, cart, root, overland)
+	company.rider = {root = root, cart = cart, overland = overland, route = cart.route}
+	company.player:SetAttribute("RidingVehicle", cart.id)
+	self:setRunning(company, false)
+	root.Anchored = true
+	self:stepRider(company)
+end
+
+function Ops:boardOverland(company, cart)
+	if not company.overlandOrigin or company.rider or company.crossing or cart.company ~= company
+		or company.cartsById[cart.id] ~= cart then return false end
+	local root, humanoid = rootOf(company.player)
+	local formation = self.overlandVehicles.formations[cart]
+	if not root or humanoid.SeatPart or not formation or not formation.canRide or formation.route ~= cart.route
+		or cart.removing or cart.paused or cart.pending or cart.status == "Disrupted" or cart.status == "Repairing"
+		or (root.Position - formation.frame.Position).Magnitude > OverlandVehicles.boardRange then return false end
+	self:startRide(company, cart, root, true)
+	return true
 end
 
 local function teleport(player, position)
@@ -163,17 +196,17 @@ function Ops:travel(company, target)
 	if not fromHQ then return "Start a vehicle ride from headquarters." end
 	local cart = company.cartsById[target]
 	local root = rootOf(company.player)
-	if not root or not cart or not cart.route or cart.status == "Idle" or cart.status == "Paused" then
+	if not root or not cart or cart.caravanLeader or not cart.route or cart.status == "Idle" or cart.status == "Paused" then
 		return "Choose an active vehicle."
 	end
+	if cart.kind == "caravan" and (cart.status == "Disrupted" or cart.status == "Repairing"
+		or cart.removing or cart.pending or cart.paused) then
+		return "This caravan is unavailable for riding."
+	end
 	self:dismount(company, false)
-	company.rider = {root = root, cart = cart}
 	company.excursion = true
-	company.player:SetAttribute("RidingVehicle", cart.id)
 	company.player:SetAttribute("ReturnAvailable", true)
-	self:setRunning(company, false)
-	root.Anchored = true
-	self:step(company)
+	self:startRide(company, cart, root, false)
 	return "Riding " .. cart.display:GetAttribute("Callsign") .. ". Return to headquarters at any time."
 end
 
@@ -203,21 +236,54 @@ function Ops:step(company)
 	if company.overlandOrigin and (player.Character ~= company.travelCharacter or not rootOf(player)) then
 		self:setGeography(company, nil)
 	end
+	if self.overlandVehicles then self.overlandVehicles:step(company) end
+	self:stepRider(company)
+end
+
+function Ops:stepRider(company)
 	local rider = company.rider
 	if not rider then return end
-	local root = rootOf(company.player)
+	local player = company.player
+	local root = rootOf(player)
 	if root ~= rider.root or not rider.cart.model.Parent then
 		self:dismount(company, false)
-	elseif rider.cart.status == "Idle" or rider.cart.status == "Paused" then
+		return
+	end
+	if rider.overland then
+		local formation = self.overlandVehicles.formations[rider.cart]
+		if not formation or not formation.canRide or rider.route ~= formation.route then
+			self:dismount(company, true)
+			return
+		end
+		local frame = formation.frame
+		local gate = Geography.gates[formation.destination]
+		local endpoint = if formation.progress >= 97 then gate
+			elseif formation.progress <= 3 then Geography.gates[gate.other] else nil
+		rider.landing = if endpoint then endpoint.miniature:Lerp(endpoint.overlandArrival, 0.45) + Vector3.yAxis * 3.3
+			else (frame * CFrame.new(7, 2.8, 0)).Position
+		player.Character:PivotTo(frame * CFrame.new(0, 3.42, 1.75))
+		player:SetAttribute("CaravanDestination", formation.destination)
+		player:SetAttribute("CaravanProgress", formation.progress)
+		player:SetAttribute("CaravanStatus", formation.status)
+		player:SetAttribute("CaravanETA", formation.eta)
+		return
+	end
+	local cart = rider.cart
+	if cart.status == "Idle" or cart.status == "Paused"
+		or (cart.kind == "caravan" and (cart.status == "Disrupted" or cart.status == "Repairing"
+			or cart.removing or cart.pending or cart.paused or rider.route ~= cart.route)) then
 		self:dismount(company, true)
 	else
-		company.player.Character:PivotTo(rider.cart.model:GetPivot() * CFrame.new(0, 5.4, 1.7))
+		player.Character:PivotTo(cart.model:GetPivot() * CFrame.new(0, 5.4, 1.7))
 	end
 end
 
 function Ops:nearVehicle(company, cart)
 	local root = rootOf(company.player)
-	return root and (root.Position - cart.model:GetPivot().Position).Magnitude <= self.tuning.disruption.range
+	if not root then return false end
+	local formation = company.overlandOrigin and self.overlandVehicles.formations[cart]
+	local position = if formation then formation.frame.Position else cart.model:GetPivot().Position
+	return (root.Position - position).Magnitude <= self.tuning.disruption.range
 end
 
 return Ops

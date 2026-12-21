@@ -56,7 +56,13 @@ function Fleet:addCart(company, kind, existing)
 	local parking = self.region.nodes[company.depot].pos
 	local model = existing
 	if not model then
-		model = kind == "horse" and self.landscape.horseWagon(company.cartModels, parking) or self.template:Clone()
+		if kind == "caravan" then
+			model = self.landscape.caravanLeader(company.cartModels, parking)
+		elseif kind == "horse" then
+			model = self.landscape.horseWagon(company.cartModels, parking)
+		else
+			model = self.template:Clone()
+		end
 		model:PivotTo(CFrame.new(parking))
 		model.Parent = company.cartModels
 	end
@@ -75,6 +81,11 @@ function Fleet:addCart(company, kind, existing)
 
 	local cart = {model = model, display = display, company = company, status = "Idle", node = company.depot, id = id,
 		kind = kind, spec = self.tuning.vehicles[kind]}
+	if kind == "caravan" then
+		cart.supports = {}
+		display:SetAttribute("CaravanId", "caravan_" .. id)
+		self:updateFormation(cart)
+	end
 	self.traffic:park(cart, company.depot)
 	cart.indicator = self.landscape.vehicleIndicator(model)
 	self.landscape.updateVehicleIndicator(cart.indicator, "Idle", display:GetAttribute("Callsign"))
@@ -94,6 +105,11 @@ local function makeMobile(cart)
 	for _, part in cart.model:GetDescendants() do
 		if part:IsA("BasePart") then part.CanCollide = false end
 	end
+end
+
+local function mobileFormation(cart)
+	makeMobile(cart)
+	for _, support in cart.supports or {} do makeMobile(support) end
 end
 
 -- Position empty vehicles along the quickest valid roads.
@@ -141,6 +157,59 @@ local function setStatus(cart, phase, queued)
 	end
 end
 
+function Fleet:updateFormation(leader)
+	local spec = table.clone(self.tuning.vehicles.caravan)
+	local previous, distance = leader, 0
+	for _, support in leader.supports do
+		spec.speed = math.min(spec.speed, support.spec.speed)
+		spec.tripCost += support.spec.tripCost
+		spec.capacity += support.spec.capacity
+		distance += (previous.spec.length + support.spec.length) / 2 + self.tuning.caravanTechnology.spacing
+		support.formationOffset = distance
+		previous = support
+	end
+	leader.spec = spec
+	leader.formationTail = if distance == 0 then 0 else distance + (previous.spec.length - spec.length) / 2
+	leader.display:SetAttribute("CaravanSize", #leader.supports + 1)
+	leader.display:SetAttribute("EffectiveSpeed", spec.speed)
+	leader.display:SetAttribute("EffectiveCapacity", spec.capacity)
+	leader.display:SetAttribute("EffectiveTripCost", spec.tripCost)
+end
+
+local function idle(cart)
+	return cart.status == "Idle" and not cart.route and not cart.pending and not cart.trip and not cart.redeployTo
+end
+
+function Fleet:editFormation(company, leaderId, supportId, adding)
+	local leader, support = company.cartsById[leaderId], company.cartsById[supportId]
+	if not leader or not leader.supports then return "Choose an owned caravan leader." end
+	if not support or support.supports then return "Choose an owned ox cart or horse wagon." end
+	if not idle(leader) then return "Unassign the caravan and wait for its return before editing." end
+	if adding then
+		if support.caravanLeader then return "This vehicle already belongs to a caravan." end
+		if not idle(support) or (company.rider and company.rider.cart == support) then
+			return "Choose an idle, unassigned support vehicle."
+		end
+		if #leader.supports >= self.tuning.caravanTechnology.maxSupports then return "The caravan has reached its support limit." end
+		if not self:connector(support.node, leader.node) then return "No usable road connects this vehicle to the assembly yard." end
+		table.insert(leader.supports, support)
+		support.caravanLeader = leader
+		support.display:SetAttribute("CaravanLeaderId", leader.id)
+		setStatus(support, "In caravan")
+	else
+		if support.caravanLeader ~= leader then return "This vehicle is not part of the caravan." end
+		table.remove(leader.supports, table.find(leader.supports, support))
+		support.caravanLeader, support.formationOffset = nil, nil
+		support.display:SetAttribute("CaravanLeaderId", nil)
+		setStatus(support, "Idle")
+	end
+	support.node = leader.node
+	support.display:SetAttribute("Node", support.node)
+	self.traffic:park(support, support.node)
+	self:updateFormation(leader)
+	return adding and "Support vehicle assembled at the caravan yard." or "Supporting vehicle released."
+end
+
 function Fleet:setJourney(cart, status, points, segments)
 	local origin = status == "Returning" and cart.route.to or cart.node
 	self.traffic:journey(cart, origin, points, segments)
@@ -156,7 +225,25 @@ end
 local function placeCargo(cart, fraction)
 	local side = (1 - fraction) * 5
 	local lift = math.sin(fraction * math.pi) * 1.4 - (1 - fraction) * 1.5
-	cart.cargo:PivotTo(cart.model:GetPivot() * CFrame.new(side, lift, 0))
+	for vehicle, cargo in cart.cargo do
+		cargo:PivotTo(vehicle.model:GetPivot() * CFrame.new(side, lift, 0))
+	end
+end
+
+function Fleet:loadCargo(cart, trip)
+	local function load(vehicle, quantity)
+		cart.cargo[vehicle] = self.landscape.loadCargo(vehicle.model, cart.route.cargo, quantity, vehicle.kind)
+	end
+	cart.cargo = {}
+	local leadUnits = math.min(trip.quantity, self.tuning.vehicles[cart.kind].capacity)
+	load(cart, leadUnits)
+	local remaining = trip.quantity - leadUnits
+	for _, support in cart.supports or {} do
+		if remaining <= 0 then break end
+		local units = math.min(remaining, support.spec.capacity)
+		load(support, units)
+		remaining -= units
+	end
 end
 
 function Fleet:beginLoading(cart, now)
@@ -191,7 +278,7 @@ function Fleet:beginLoading(cart, now)
 	local duration = Roads.seconds(self.tuning, cart.spec.speed, cart.outbound, cart.outboundSegments) * 2
 		+ self.tuning.loadingSeconds + self.tuning.unloadingSeconds
 	cart.display:SetAttribute("NextDepartureAt", math.ceil(now + duration))
-	cart.cargo = self.landscape.loadCargo(cart.model, cart.route.cargo, trip.quantity, cart.kind)
+	self:loadCargo(cart, trip)
 	placeCargo(cart, 0)
 	cart.phaseEnd = now + self.tuning.loadingSeconds
 	setStatus(cart, "Loading")
@@ -232,7 +319,7 @@ function Fleet:publishUsage(company)
 	for id in self.region.links do
 		local count = 0
 		for _, cart in company.fleet do
-			if uses(cart, id) then count += 1 end
+			if uses(cart, id) then count += 1 + #(cart.supports or {}) end
 		end
 		self.world[id]:SetAttribute("Assigned", count)
 	end
@@ -271,6 +358,19 @@ end
 
 function Fleet:restore(company, vehicles, now)
 	for index, saved in vehicles do
+		local leader = company.fleet[index]
+		if saved.supports then
+			for _, supportId in saved.supports do
+				local support = company.cartsById[supportId]
+				table.insert(leader.supports, support)
+				support.caravanLeader = leader
+				support.display:SetAttribute("CaravanLeaderId", leader.id)
+				setStatus(support, "In caravan")
+			end
+			self:updateFormation(leader)
+		end
+	end
+	for index, saved in vehicles do
 		if saved.route then self.announced[saved.route] = true end
 		if saved.pending then self.announced[saved.pending] = true end
 		if saved.returning then
@@ -281,6 +381,7 @@ function Fleet:restore(company, vehicles, now)
 		local cart = company.fleet[index]
 		cart.node = saved.node
 		cart.display:SetAttribute("Node",cart.node)
+		if cart.caravanLeader then continue end
 		self.traffic:park(cart, saved.returning and self.routes[saved.route].to or cart.node)
 		setPaused(cart, saved.paused)
 		if saved.redeployTo then self:deploy(company,cart.id,saved.redeployTo,now) continue end
@@ -289,7 +390,7 @@ function Fleet:restore(company, vehicles, now)
 			setPaused(cart, false)
 			continue
 		end
-		makeMobile(cart)
+		mobileFormation(cart)
 		if saved.returning then
 			local route = self.routes[saved.route]
 			local outbound, links = self:path(route.from, route.links)
@@ -323,8 +424,14 @@ function Fleet:snapshot(company)
 		if cart.trip and cart.trip.state == "Delivered" then
 			returning = {cost = cart.trip.cost, service = cart.trip.service ~= nil}
 		end
+		local supports
+		if cart.supports and #cart.supports > 0 then
+			supports = {}
+			for _, support in cart.supports do table.insert(supports, support.id) end
+		end
 		vehicles[index] = {
-			kind = cart.kind, node = cart.node, paused = cart.paused == true, returning = returning,
+			kind = cart.kind, node = (cart.caravanLeader or cart).node, paused = cart.paused == true, returning = returning,
+			supports = supports,
 			redeployTo = cart.redeployTo,
 			name = cart.savedName or cart.name, removing = cart.removing,
 			disruption = cart.trip and cart.trip.state == "Booked" and table.clone(cart.trip.disruption)
@@ -350,6 +457,7 @@ end
 
 function Fleet:deploy(company, cartId, target, now)
 	local cart = company.cartsById[cartId]
+	if cart and (cart.supports or cart.caravanLeader) then return "Deploy a vehicle outside a caravan." end
 	if target~="ridge_depot" or not company.regionalDepot or company.regionalDepot.finish then
 		return "Establish the regional depot first."
 	end
@@ -368,6 +476,11 @@ end
 function Fleet:assign(company, cartId, routeId, now)
 	local cart, route = company.cartsById[cartId], self.routes[routeId]
 	if not cart or not route then return "Select a valid cart and freight route." end
+	if cart.caravanLeader then return "Remove this vehicle from its caravan before assigning it." end
+	if cart.supports then
+		if #cart.supports == 0 then return "Add a supporting vehicle before assigning the caravan." end
+		if not route.interregional then return "Choose an interregional service for this caravan." end
+	end
 	if cart.redeployTo then return "Wait for this vehicle to reach Ridge Depot." end
 	local accessible, reason = Roads.routeAccess(self.tuning,self.world,route)
 	if not accessible then return reason end
@@ -390,7 +503,7 @@ function Fleet:assign(company, cartId, routeId, now)
 		local road = self.world[id]
 		local limit = Roads.capacity(self.tuning, road)
 		local used = road:GetAttribute("Assigned") or 0
-		if not uses(cart, id) and used >= limit then
+		if not uses(cart, id) and used + 1 + #(cart.supports or {}) > limit then
 			return ("%s full (%d/%d). Unassign a vehicle or improve this corridor."):format(
 				self.region.links[id].name, used, limit)
 		end
@@ -407,7 +520,7 @@ function Fleet:assign(company, cartId, routeId, now)
 		self:publishUsage(company)
 		return "Reassignment queued for the next pickup yard."
 	end
-	makeMobile(cart)
+	mobileFormation(cart)
 	cart.savedDisruption = nil
 	self:startRoute(cart, route, connector, now)
 	self:publishUsage(company)
@@ -439,6 +552,7 @@ function Fleet:updateETA(cart, now)
 end
 
 function Fleet:step(cart, now, dt)
+	if cart.caravanLeader then return end
 	local status, route = cart.status, cart.route
 	if status == "Outbound" or status == "Disrupted" or status == "Repairing" then
 		local state = cart.trip.disruption
@@ -473,7 +587,7 @@ function Fleet:step(cart, now, dt)
 		placeCargo(cart, fraction)
 		if fraction == 0 then
 			cart.company.economy:deliver(cart.trip)
-			cart.cargo:Destroy()
+			for _, cargo in cart.cargo do cargo:Destroy() end
 			cart.cargo = nil
 			cart.display:SetAttribute("Load", nil)
 			local points, segments = self:path(route.from, route.links)

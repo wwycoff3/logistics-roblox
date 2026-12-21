@@ -1,5 +1,25 @@
 local Roads = require(game:GetService("ReplicatedStorage").LogisticsShared.RoadNetwork)
 local Panels = {}
+local vehicleTypes = {
+	{id = "ox", purchase = "BuyCart"},
+	{id = "horse", purchase = "BuyWagon", unlock = "HorseUnlocked", technology = "Horse Wagon"},
+	{id = "caravan", purchase = "BuyCaravan", unlock = "CaravanUnlocked", technology = "Caravan Transportation"},
+}
+
+local function vehicleSpec(ctx, cart)
+	local base = ctx.tuning.vehicles[cart:GetAttribute("VehicleType")]
+	if cart:GetAttribute("VehicleType") ~= "caravan" then return base end
+	local spec = table.clone(base)
+	spec.speed = cart:GetAttribute("EffectiveSpeed") or base.speed
+	spec.capacity = cart:GetAttribute("EffectiveCapacity") or base.capacity
+	spec.tripCost = cart:GetAttribute("EffectiveTripCost") or base.tripCost
+	return spec
+end
+
+local function estimateKey(cart, route)
+	local kind = cart:GetAttribute("VehicleType")
+	return route.id .. "/" .. (kind == "caravan" and cart.Name or kind)
+end
 
 local function title(ctx, route)
 	if not route then return "Unassigned" end
@@ -23,9 +43,8 @@ function Panels.project(ctx)
 		local route = ctx.routes[cart:GetAttribute("PendingRouteId") or cart:GetAttribute("RouteId")]
 		if not route or cart:GetAttribute("PauseRequested") or cart:GetAttribute("Removing")
 			or cart:GetAttribute("Status") == "Waiting for funds" then continue end
-		local kind = cart:GetAttribute("VehicleType")
-		local spec = ctx.tuning.vehicles[kind]
-		local key = route.id .. kind
+		local spec = vehicleSpec(ctx, cart)
+		local key = estimateKey(cart, route)
 		local trip = trips[key]
 		if not trip then
 			local _, seconds = estimate(ctx,route,spec)
@@ -50,10 +69,17 @@ end
 
 local function description(ctx, cart)
 	local a = cart:GetAttributes()
-	local spec = ctx.tuning.vehicles[a.VehicleType]
+	local spec = vehicleSpec(ctx, cart)
 	local status = a.Status == "Outbound" and "Transporting" or a.Status
+	if a.CaravanLeaderId then
+		local leader = ctx.fleet:FindFirstChild(a.CaravanLeaderId)
+		return ("%s   •   %s\nSupporting %s"):format(a.Callsign,spec.name,leader and leader:GetAttribute("Callsign") or "caravan")
+	end
 	local text = ("%s   •   %s\n%s   •   %d/%d loaded\n%s"):format(a.Callsign,status,spec.name,a.Load or 0,spec.capacity,
 		title(ctx,ctx.routes[a.RouteId]))
+	if a.VehicleType == "caravan" then
+		text ..= ("\n%d vehicles • %g studs/s • %d cr per round trip"):format(a.CaravanSize or 1,spec.speed,spec.tripCost)
+	end
 	if a.Removing then text ..= "\nLeaving at pickup"
 	elseif a.PendingRouteId then text ..= "\nNext • " .. title(ctx,ctx.routes[a.PendingRouteId])
 	elseif a.PauseRequested and status ~= "Paused" then text ..= "\nPausing at pickup" end
@@ -68,6 +94,48 @@ local function description(ctx, cart)
 		if left > 0 then text ..= ("\n%s ~%ds"):format(a.RepairUntil and "Repair" or "Next load",left) end
 	end
 	return text
+end
+
+local function formation(menu, ctx, leader)
+	local size = leader:GetAttribute("CaravanSize") or 1
+	local supports = size - 1
+	local limit = ctx.tuning.caravanTechnology.maxSupports
+	local editable = leader:GetAttribute("Status") == "Idle" and not leader:GetAttribute("RouteId")
+		and not leader:GetAttribute("PendingRouteId") and not leader:GetAttribute("RedeployTo")
+	menu:heading("Formation", ("FORMATION   •   %d/%d support vehicles"):format(supports, limit))
+	if not editable then
+		menu:row("FormationLocked", "Finish the current trip and unassign the caravan to change its formation.")
+	elseif supports == 0 then
+		menu:row("FormationRequired", "Add a support vehicle before assigning interregional freight.")
+	end
+	for _, cart in ctx.carts() do
+		if cart:GetAttribute("VehicleType") == "caravan" then continue end
+		local callsign = cart:GetAttribute("Callsign")
+		local membership = cart:GetAttribute("CaravanLeaderId")
+		local member = membership == leader.Name
+		local reason
+		if member then
+			if not editable then reason = "In formation" end
+		elseif editable and membership then
+			local other = ctx.fleet:FindFirstChild(membership)
+			reason = other and ("Supporting " .. other:GetAttribute("Callsign")) or "In another caravan"
+		elseif editable and (cart:GetAttribute("Status") ~= "Idle" or cart:GetAttribute("RouteId")
+			or cart:GetAttribute("PendingRouteId") or cart:GetAttribute("RedeployTo")) then
+			reason = "Requires an idle, unassigned vehicle"
+		elseif editable and supports >= limit then
+			reason = "Formation is full"
+		elseif not editable then
+			continue
+		end
+		local rowId = "Formation_" .. cart.Name
+		if reason then
+			menu:row(rowId, callsign .. " • " .. reason)
+		else
+			menu:row(rowId, (member and "Remove " or "Add ") .. callsign, function()
+				ctx.send(member and "RemoveSupport" or "AddSupport", leader.Name, cart.Name)
+			end)
+		end
+	end
 end
 
 local function preview(item,model)
@@ -93,34 +161,42 @@ function Panels.Vehicles(menu,ctx)
 	local function inspect(id) ctx.open("Vehicles",id) end
 	if selected then
 		local id, status = selected.Name,selected:GetAttribute("Status")
+		local leader = selected:GetAttribute("VehicleType") == "caravan"
+		local membership = selected:GetAttribute("CaravanLeaderId")
 		menu:row("Inspection",description(ctx,selected))
-		menu:row("RouteLink","Manage assignment in Routes",function() ctx.open("Routes",id) end)
-		if status == "Idle" and selected:GetAttribute("Node") and selected:GetAttribute("Node") ~= "ridge_depot"
+		if membership then
+			menu:row("FormationLink","Manage caravan formation",function() inspect(membership) end)
+		else
+			menu:row("RouteLink","Manage assignment in Routes",function() ctx.open("Routes",id) end)
+		end
+		if not leader and not membership and status == "Idle" and selected:GetAttribute("Node") and selected:GetAttribute("Node") ~= "ridge_depot"
 			and ctx.player:GetAttribute("RegionalDepotReady") then
 			menu:row("Deploy","Deploy to Ridge Depot",function() ctx.send("Deploy",id,"ridge_depot") end)
 		end
 		if status == "Disrupted" then
 			menu:row("RepairVehicle","Accelerate repair nearby • " .. ctx.tuning.disruption.price .. " cr",function() ctx.send("Repair",id) end)
 		end
-		if selected:GetAttribute("RouteId") and status ~= "Idle" and status ~= "Paused" then
+		if not leader and selected:GetAttribute("RouteId") and status ~= "Idle" and status ~= "Paused" then
 			menu:row("VisitVehicle","Travel and ride from HQ",function() ctx.open("Travel",id) end)
 		end
 		menu:row("Locate","Observe on Map",function() ctx.open("Map",id) end)
-		menu:row("RenameVehicle","Rename vehicle",function() ctx.open("Rename",id) end)
+		menu:row("RenameVehicle",leader and "Rename caravan" or "Rename vehicle",function() ctx.open("Rename",id) end)
+		if leader then formation(menu,ctx,selected) end
 	end
 	menu:heading("Owned","OWNED VEHICLES   •   Select to inspect")
 	for _,cart in ctx.carts() do
 		menu:row("Owned_" .. cart.Name,description(ctx,cart),function() inspect(cart.Name) end,cart == selected and "selected" or nil)
 	end
 	menu:heading("Available","AVAILABLE VEHICLES")
-	for _,kind in {"ox","horse"} do
+	for _,vehicle in vehicleTypes do
+		local kind = vehicle.id
 		local spec = ctx.tuning.vehicles[kind]
-		local locked = kind == "horse" and not ctx.player:GetAttribute("HorseUnlocked")
+		local locked = vehicle.unlock and not ctx.player:GetAttribute(vehicle.unlock)
 		local item = menu:row("Spec_" .. kind,("%s   •   %d credits\n%d units  /  %d studs/s\n%d cr per round trip"):format(
 			spec.name,spec.price,spec.capacity,spec.speed,spec.tripCost))
 		preview(item,ctx.catalog:FindFirstChild(kind))
-		menu:row("Buy_" .. kind,locked and "Requires Horse Wagon • Technology" or ("Buy " .. spec.name .. " • " .. spec.price .. " cr"),function()
-			if locked then ctx.open("Technology") else ctx.send(kind == "ox" and "BuyCart" or "BuyWagon") end
+		menu:row("Buy_" .. kind,locked and ("Requires " .. vehicle.technology .. " • Technology") or ("Buy " .. spec.name .. " • " .. spec.price .. " cr"),function()
+			if locked then ctx.open("Technology") else ctx.send(vehicle.purchase) end
 		end)
 	end
 end
@@ -154,10 +230,27 @@ local function routeLock(ctx, route)
 	end
 end
 
+local function assignmentLock(ctx, route, cart)
+	if cart:GetAttribute("VehicleType") ~= "caravan" then return nil end
+	if not route.interregional then return "Caravans carry interregional freight. Select a route between regions." end
+	local slots = cart:GetAttribute("CaravanSize") or 1
+	if slots < 2 then return "Add a support vehicle in Vehicles before dispatching this caravan." end
+	local current = ctx.routes[cart:GetAttribute("RouteId")]
+	local pending = ctx.routes[cart:GetAttribute("PendingRouteId")]
+	for _, id in route.links do
+		if (current and table.find(current.links, id)) or (pending and table.find(pending.links, id)) then continue end
+		local road = ctx.world[id]
+		local free = Roads.capacity(ctx.tuning, road) - (road:GetAttribute("Assigned") or 0)
+		if free < slots then
+			return ("%s has %d free slots. This formation needs %d."):format(ctx.region.links[id].name, math.max(free, 0), slots)
+		end
+	end
+end
+
 local function routeDetail(menu,ctx,route,cart)
-	local spec = ctx.tuning.vehicles[cart:GetAttribute("VehicleType")]
+	local spec = vehicleSpec(ctx, cart)
 	local load, duration, revenue, net = estimate(ctx,route,spec)
-	local locked = routeLock(ctx,route)
+	local locked = routeLock(ctx,route) or assignmentLock(ctx,route,cart)
 	menu:row("Estimate",title(ctx,route) .. "\n" .. corridors(ctx,route) .. (not locked and
 		("\n%s • ~%ds round trip • load %d/%d now\n%d revenue / %d cost • ~%.1f profit/min alone"):format(
 			spec.name,math.round(duration),load,spec.capacity,revenue,spec.tripCost,net) or "\n" .. locked))
@@ -182,8 +275,14 @@ end
 function Panels.Routes(menu,ctx)
 	local contract = ctx.freight.Contract:GetAttributes()
 	local service = ctx.freight:FindFirstChild("StarterService")
-	local carts = ctx.carts()
-	local selected = menu.selected or carts[1]
+	local carts = {}
+	for _, cart in ctx.carts() do
+		if not cart:GetAttribute("CaravanLeaderId") then table.insert(carts, cart) end
+	end
+	local selected = menu.selected
+	local membership = selected and selected:GetAttribute("CaravanLeaderId")
+	if membership then selected = ctx.fleet:FindFirstChild(membership) end
+	if not table.find(carts, selected) then selected = carts[1] end
 	local function choose(id)
 		menu.route = id
 		menu:top()
@@ -226,8 +325,8 @@ function Panels.Routes(menu,ctx)
 		local names,capacity = {},0
 		for _,cart in carts do
 			if cart:GetAttribute("RouteId") ~= route.id then continue end
-			local spec = ctx.tuning.vehicles[cart:GetAttribute("VehicleType")]
-			local key = route.id .. cart:GetAttribute("VehicleType")
+			local spec = vehicleSpec(ctx, cart)
+			local key = estimateKey(cart, route)
 			if not durationByRoute[key] then
 				local _,seconds = estimate(ctx,route,spec)
 				durationByRoute[key] = seconds
@@ -255,8 +354,8 @@ function Panels.Routes(menu,ctx)
 			continue
 		end
 		local supply, demand = ctx.freight[route.from][route.cargo],ctx.freight[route.to][route.cargo]
-		local _,seconds,_,net = estimate(ctx,route,ctx.tuning.vehicles[selected:GetAttribute("VehicleType")])
-		local text = routeLock(ctx,route) or
+		local _,seconds,_,net = estimate(ctx,route,vehicleSpec(ctx,selected))
+		local text = routeLock(ctx,route) or assignmentLock(ctx,route,selected) or
 			("Stock %d • Demand %d (+%g/min)\n~%ds • ~%.1f profit/min alone"):format(supply:GetAttribute("Available"),
 				demand:GetAttribute("Available"),demand:GetAttribute("UnitsPerMinute"),math.round(seconds),net)
 		menu:row(route.id,title(ctx,route) .. "\n" .. text .. "\n" .. corridors(ctx,route),function() choose(route.id) end,

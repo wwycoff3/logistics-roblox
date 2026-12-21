@@ -90,6 +90,10 @@ local function update(ctx,board)
 	for cart,asset in ctx.assets do
 		local point = project(asset:GetPivot().Position)
 		local dot = board.dots[cart]
+		if cart:GetAttribute("CaravanLeaderId") then
+			if dot then dot.Visible = false end
+			continue
+		end
 		if not dot then
 			dot = pin(ctx,board.frame,"",point,"Vehicles",cart.Name)
 			dot.Size, dot.ZIndex = UDim2.fromOffset(18,18),4
@@ -140,6 +144,7 @@ function Dispatch:status()
 	local active,idle,disrupted,projects,count = 0,0,0,0,0
 	local services = {}
 	for _,cart in ctx.fleet:GetChildren() do
+		if cart:GetAttribute("CaravanLeaderId") then continue end
 		local state, route = cart:GetAttribute("Status"),cart:GetAttribute("RouteId")
 		if state == "Idle" or state == "Paused" then idle += 1
 		elseif state == "Disrupted" or state == "Repairing" then disrupted += 1
@@ -153,7 +158,7 @@ function Dispatch:status()
 		if ctx.world[id]:GetAttribute("State") == "Building" then projects += 1 end
 	end
 	local a = ctx.player:GetAttributes()
-	return ("%s\n%d available credits\nFreight %d   •   Op. profit %d\n%d routes   •   %d active vehicles\n%d disrupted   •   %d idle/paused\n%d road projects"):format(
+	return ("%s\n%d available credits\nFreight %d   •   Op. profit %d\n%d routes   •   %d active units\n%d disrupted   •   %d idle/paused\n%d road projects"):format(
 		a.CompanyName,a.AvailableCredits,a.FreightRevenue,a.OperatingProfit,count,active,disrupted,idle,projects)
 end
 
@@ -197,10 +202,13 @@ function Dispatch:refresh(menu)
 	end
 	if locked > 0 then menu:row("TravelHint","Visit towns in person to unlock them. Depart from HQ, an explored town's return post, or Ridge Depot.") end
 	for _,cart in ctx.carts() do
+		if cart:GetAttribute("CaravanLeaderId") then continue end
 		local route = ctx.routes[cart:GetAttribute("RouteId")]
 		local service = if not route then "Unassigned"
 			elseif ctx.discovery(route.id) > 0 then route.cargo .. " → " .. ctx.region.nodes[route.to].name
 			else "Assigned"
+		local caravanSize = cart:GetAttribute("CaravanSize")
+		if caravanSize then service ..= (" • %d vehicles"):format(caravanSize) end
 		menu:row("Visit_"..cart.Name,("%d   •   %s   •   %s\n%s"):format(cart:GetAttribute("Number"),cart:GetAttribute("Callsign"),
 			cart:GetAttribute("Status"),service),
 			function() ctx.open("Vehicles",cart.Name) end)

@@ -23,6 +23,7 @@ function Progression:publish()
 	player:SetAttribute("DeliveredUnits", total)
 	player:SetAttribute("HorseUnlocked", self.company.horse)
 	player:SetAttribute("GravelUnlocked", self.company.gravel == true)
+	player:SetAttribute("CaravanUnlocked", self.company.caravanUnlocked == true)
 	player:SetAttribute("Era", self.company.horse and "Horse Wagon" or self.region.start.era)
 end
 
@@ -107,6 +108,26 @@ function Progression:unlockGravel()
 	self:publish()
 	company.notify("Gravel Road technology unlocked","technology")
 	return "Choose a graded corridor on the map to build gravel."
+end
+
+function Progression:unlockCaravan()
+	local company = self.company
+	if company.caravanUnlocked then return "Caravan Transportation is already unlocked." end
+	local journey = company.journey
+	local rows, eligible = Rules.caravan(self.tuning, function(kind, key)
+		if kind == "Milestone" then return journey.record.milestones[key] == true end
+		if kind == "Discovery" then return journey:level(key) > 0 end
+		if kind == "Stage" then return journey.folder:GetAttribute("Stage_mountain_" .. key) == true end
+		return math.max(0, company.credits - company.economy.reserved - company.economy.advance)
+	end)
+	if not eligible then
+		for _, row in rows do if not row.met then return row.text end end
+	end
+	company.economy:invest(self.tuning.caravanTechnology.price, "Research")
+	company.caravanUnlocked = true
+	self:publish()
+	company.notify("Caravan Transportation unlocked", "technology")
+	return "Purchase a caravan leader in Vehicles and add a supporting vehicle."
 end
 
 return Progression

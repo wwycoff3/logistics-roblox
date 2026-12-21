@@ -68,6 +68,18 @@ function View.start(ctx)
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		indicator.Visible = gate ~= nil and root ~= nil and ctx.page == nil
 		if not indicator.Visible then return end
+		local riding = player:GetAttribute("CaravanDestination")
+		if riding and ctx.region.regions[riding] then
+			indicator.Position = UDim2.new(0.5, 0, 0, 105)
+			local progress = player:GetAttribute("CaravanProgress") or 0
+			local status = player:GetAttribute("CaravanStatus") or "Riding"
+			local eta = player:GetAttribute("CaravanETA")
+			local detail = if eta then ("  •  ~%ds to pass exit"):format(eta) else ""
+			indicator.Text = ("%s  •  %d%%\nCaravan  •  %s%s"):format(ctx.region.regions[riding].name,
+				progress, status, detail)
+			return
+		end
+		indicator.Position = UDim2.new(0.5, 0, 1, -78)
 		local progress = Geography.progress(root.Position)
 		if origin == "mountain" then progress = 1 - progress end
 		local target = Geography.gates[gate.other].miniature

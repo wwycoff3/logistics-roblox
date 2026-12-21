@@ -63,6 +63,12 @@ function Traffic:park(cart, node)
 	leaveLane(cart)
 	release(cart)
 	cart.resumeAt = nil
+	cart.formationTrail, cart.formationDistance = nil, nil
+	for _, support in cart.supports or {} do
+		support.node = cart.node
+		support.display:SetAttribute("Node", support.node)
+		self:park(support, node)
+	end
 	local origin = self.region.nodes[node].pos + up * 0.2
 	local layout = self.region.parking[node]
 	-- Reuse vacancies locally. A high fleet number need not park far from the yard.
@@ -95,6 +101,24 @@ function Traffic:journey(cart, origin, points, segments)
 			table.insert(segments, 1, false)
 		end
 		cart.parking = nil
+	end
+	if cart.formationTail and cart.formationTail > 0 then
+		for _, support in cart.supports do
+			vacate(support)
+			support.parking = nil
+		end
+		if #points > 1 then
+			local direction = (points[2] - points[1]).Unit
+			local trail = cart.formationTrail
+			if not trail or trail[#trail].direction:Dot(direction) < -0.65 then
+				local initial = (cart.supports[#cart.supports].formationOffset + 2)
+				cart.formationTrail = {
+					{center = points[1] - direction * initial, direction = direction, distance = -initial},
+					{center = points[1], direction = direction, distance = 0},
+				}
+				cart.formationDistance = 0
+			end
+		end
 	end
 	cart.points, cart.segments = points, segments
 	cart.nextPoint, cart.travelPosition = 2, points[1]
@@ -130,6 +154,27 @@ local function corner(a, b, widening)
 	return (a + b):Cross(up) * (1 + widening*(1-cosine)) / (1 + cosine)
 end
 
+local function moveFormation(cart, center, direction)
+	local trail = cart.formationTrail
+	if not trail then return end
+	local previous = trail[#trail]
+	local moved = (center - previous.center).Magnitude
+	if moved > 0.001 then
+		cart.formationDistance += moved
+		table.insert(trail, {center = center, direction = direction, distance = cart.formationDistance})
+	end
+	local index = #trail
+	for _, support in cart.supports do
+		local target = cart.formationDistance - support.formationOffset
+		while index > 2 and trail[index - 1].distance > target do index -= 1 end
+		local a, b = trail[index - 1], trail[index]
+		local alpha = math.clamp((target - a.distance) / (b.distance - a.distance), 0, 1)
+		local facing = a.direction:Lerp(b.direction, alpha)
+		place(support, a.center:Lerp(b.center, alpha), if facing.Magnitude > 0.05 then facing.Unit else b.direction)
+	end
+	for _ = 1, index - 2 do table.remove(trail, 1) end
+end
+
 local function render(cart, i, along, spec)
 	local step = cart.sections[i]
 	local section, dir = step.section, step.dir
@@ -151,6 +196,7 @@ local function render(cart, i, along, spec)
 		end
 	end
 	place(cart, center, dir)
+	moveFormation(cart, center, dir)
 end
 
 function Traffic:advance(cart, dt, now)
@@ -179,23 +225,25 @@ function Traffic:advance(cart, dt, now)
 			-- Use arc distance across bends, including when a leader is disabled.
 			for leader, distance in cart.lane do
 				if leader ~= cart and distance > along then
-					local gap = distance - along - (leader.spec.length + cart.spec.length)/2 - section.gap
+					local gap = distance - along - (leader.spec.length + cart.spec.length)/2
+						- (leader.formationTail or 0) - section.gap
 					if gap < limit then
 						limit = gap
 						following = true
 					end
 				end
 			end
-			if cart.yard == self.yards[section.from] and along >= spec.yardRadius - 0.001 then release(cart) end
+			local releaseAt = math.min(spec.yardRadius + (cart.formationTail or 0), math.max(spec.yardRadius, section.length - spec.yardRadius))
+			if cart.yard == self.yards[section.from] and along >= releaseAt - 0.001 then release(cart) end
 			local gate = remaining - spec.yardRadius
 			local destination = self.yards[section.to]
 			if gate > 0 and gate < spec.brakingDistance and destination and destination.owner and destination.owner ~= cart then
 				speed = math.min(speed, spec.approachSpeed)
 			end
 			if gate <= math.min(speed * dt, limit) + 0.001 then
-				if along < spec.yardRadius - 0.001 and gate > 0 then
+				if along < releaseAt - 0.001 and gate > 0 then
 					-- Split a large simulation step at the exit before requesting another yard.
-					limit = math.min(limit, spec.yardRadius - along)
+					limit = math.min(limit, releaseAt - along)
 				elseif not self:claim(cart, section.to) then
 					limit = math.min(limit, gate)
 				end

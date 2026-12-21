@@ -22,7 +22,8 @@ return function(data)
 	fleet.random = Random.new(416)
 	local function noop() end
 	local company = {id="test",ownerId=101,player=player,credits=data.credits,horse=data.horse,depot=region.start.depot,
-		landscape=landscape,companion=data.companion,fleet={},cartsById={},grownTowns=data.grownTowns,deliveredByTown=data.deliveredByTown,notify=noop}
+		caravanUnlocked=data.caravanUnlocked,landscape=landscape,companion=data.companion,fleet={},cartsById={},
+		grownTowns=data.grownTowns,deliveredByTown=data.deliveredByTown,notify=noop}
 	local depot = data.regionalDepot
 	company.regionalDepot = depot and {finish=depot.remaining>0 and depot.remaining or nil}
 	company.economy = Economy.new(company,player,0,noop,data.economy,tuning.vehicles.ox.tripCost,function(id,q)

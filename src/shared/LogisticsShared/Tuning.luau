@@ -14,6 +14,7 @@ return table.freeze({
 		{title = "Vehicles", nodes = {
 			{id = "ox", title = "Ox Cart", starting = true},
 			{id = "horse", title = "Horse Wagon", requires = "ox"},
+			{id = "caravan", title = "Caravan Transportation", requires = "ox"},
 			{id = "motor", title = "Motor transport", requires = "horse", future = true},
 		}},
 		{title = "Infrastructure", nodes = {
@@ -50,8 +51,10 @@ return table.freeze({
 	vehicles = table.freeze({
 		ox = table.freeze({name = "Ox cart", price = 150, speed = 38 * transportSpeed, length = 18, center = 4.75, capacity = 2, tripCost = 4}),
 		horse = table.freeze({name = "Horse wagon", price = 300, speed = 61 * transportSpeed, length = 22, center = 3.2, capacity = 4, tripCost = 8}),
+		caravan = table.freeze({name = "Caravan leader", price = 185, speed = 46 * transportSpeed, length = 22, center = 3.2, capacity = 2, tripCost = 6}),
 	}),
 	horseTechnology = table.freeze({price = 400, services = 1, deliveries = 16, showcaseTown = "rivercross"}),
+	caravanTechnology = table.freeze({price = 110, maxSupports = 1, spacing = 5}),
 	gravelTechnology = table.freeze({price = 140}),
 	regionalDepot = table.freeze({price = 120, seconds = 30, id = "ridge_depot"}),
 	townGrowthUnits = 20,
