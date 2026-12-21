@@ -18,6 +18,7 @@ These run independently of Codex. All test files are ModuleScripts. In Studio, c
 | E.3 working source | `CheckpointE2_Test`, `CheckpointE3_Test`, `PersistenceCompanion_Test` | 29 |
 | E.4 source | E.3 case modules plus `CheckpointE4_Test` | 35 |
 | E.5 source plus playtest fixes | E.4 case modules plus `CheckpointE5_Test` | 44 |
+| E.6 Phase 1 | E.5 case modules plus `CheckpointE6_Test` | 46 |
 
 The companion suite depends on E.3 game modules. Use the E.2 file from the E.2 source revision for a clean E.2 checkout. Keep fixtures outside `Cases`.
 
@@ -45,6 +46,8 @@ For a targeted run, replace `nil` with a module name substring such as `"Persist
 Exercise the real server/client entry points when a checkpoint affects them. Check purchase requests, request sequencing and authorization, named interactions and filtering, saved profile rejoin and developer reset confirmation. A module test with a fixture covers a narrower boundary than engine input, filtering or a cloud write. Use the scripted procedures and evidence in the [E.3 validation record](docs/Checkpoint-E3.md#validation-record) and [E.2 validation record](docs/Checkpoint-E2.md#validation-record). Live purchase eligibility/replay, reset and cloud rejoin are integration coverage gaps in the automated runner.
 
 Record the revision or dirty source, place and adapter, command, expected and actual result, pass/fail/blocked/untested status, and relevant logs. Record visual evidence and viewport if applicable. Leave production code and expected results untouched during a QA run.
+
+For the E.6 geographical round trip, dispatch the starter cart and adopt the dog before using the Mountain Pass prompt east of Kingston. Walk along the overland pass, enter Highridge and confirm the local discovery. Leave via the local gateway west of Highridge, run across the overland road and enter the Valley. Check that the camera zoom and dog recover at each end and the starter cart continues its freight cycle. Time avatar travel separately from locating the gateways.
 
 ## Manual and visual playtests
 

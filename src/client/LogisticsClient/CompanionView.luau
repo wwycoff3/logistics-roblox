@@ -82,7 +82,7 @@ function View.start(ctx)
 	end
 
 	local trail = {}
-	local pos,character
+	local pos, character, overlandOrigin
 	local face = Vector3.zAxis
 	local elapsed,idle,blocked = 0,0,0
 	local function hide()
@@ -123,8 +123,10 @@ function View.start(ctx)
 			if pos then hide() end
 			return
 		end
-		if character ~= char then
+		local origin = player:GetAttribute("OverlandOrigin")
+		if character ~= char or origin ~= overlandOrigin then
 			character = char
+			overlandOrigin = origin
 			ray.FilterDescendantsInstances = {char,model,ctx.world.Fleet,ctx.world.depot.cart_01}
 			hide()
 		end

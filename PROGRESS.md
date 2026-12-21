@@ -2,6 +2,12 @@
 
 ## Current checkpoint
 
+E.6 Phase 1 starts from the clean E.5 baseline `e6dfe3e`. The working tree adds the separate, streamable Mountain Pass representation, local and overland gateways, camera and walking status, and resets the companion trail when crossing scales. The two detached E.6 gateway cases passed in the private Studio place with `CloudSaves=false`. A Studio input probe used all four gateway prompts and walked the overland road to Highridge in 14.2 seconds, then ran back in 9.5 seconds at 24.8 studs/s. Highridge reached discovery level 2. Camera minimum zoom changed from 0.5 to 26 studs overland and returned to 0.5 locally. The dog was 4.8 studs from the avatar after the return and the starter cart had delivered 2 units. The elapsed samples start inside overland and exclude onboarding and search for the gateway.
+
+Independent QA on GPT-6 Luna/low ran the full suite in the same in-memory Studio Play session. All 46 cases passed. GPT-6.3 Astra/high reviewed caravan fleet and legacy profile design without modifying the workspace or Studio. The next action is the Phase 1 commit and caravan work. To repeat the live probe, use the local Valley gateway near `(420, 10, -102)`, cross the overland road to the Highridge gateway and return via the local Highridge marker near `(747, 62, -111)`. Studio edit source and the original cloud test setting are backed up for restoration after validation.
+
+## Previous checkpoint
+
 E.5 is implemented and synced to the private Studio edit session. Server foundations are committed as `f68907c`. The E.4 baseline passed 35/35 and the final E.5 suite passed **42/42**. The live probe completed a paid interregional delivery, gravel and depot construction, and restored an isolated cloud fixture before authorized reset. Studio's original scope and simulator settings were restored. See [Checkpoint E.5](docs/Checkpoint-E5.md) for actual measurements and the manual checklist.
 
 E.5 playtest fixes restore visible paired tracks on the pass, add a named Roads selector to the map, expose fast travel from unlocked towns and slow the dog's gait. Nine E.5 cases passed as detached checks using the patched server modules while the active cloud Play session continued. The updated client scripts compiled and are synced to Edit. Verify map actions and travel in a fresh Play session with cloud saves disabled.

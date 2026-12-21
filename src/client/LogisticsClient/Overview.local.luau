@@ -571,7 +571,7 @@ function ctx.open(page,id)
 	pendingSelection = nil
 	setMode(page == "Map")
 	if page == "Map" then
-		regional = id == "regions"
+		regional = id == "regions" or (id == nil and player:GetAttribute("OverlandOrigin") ~= nil)
 		local area = id and region.regions[id]
 		if regional then focusRegion(nil)
 		elseif area and area.playable then focusRegion(id) end
@@ -607,6 +607,7 @@ ctx.open(nil)
 require(script.Parent:WaitForChild("WorldAssets")).new(ctx)
 require(script.Parent:WaitForChild("WeatherView")).start(ctx)
 require(script.Parent:WaitForChild("CompanionView")).start(ctx)
+require(script.Parent:WaitForChild("OverlandView")).start(ctx)
 local hud = ctx.hud
 local firstDeliveryShown = (player:GetAttribute("DeliveredUnits") or 0) > 0
 request.OnClientEvent:Connect(function(message)

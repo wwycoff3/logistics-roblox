@@ -417,7 +417,7 @@ RunService.Heartbeat:Connect(function(dt)
 	operations:step(company)
 	if now >= (slot.nextDiscoveryCheck or 0) then
 		slot.nextDiscoveryCheck = now + 0.5
-		local root = not company.rider and NPC.root(company.player)
+		local root = not company.rider and not company.overlandOrigin and NPC.root(company.player)
 		if root then company.journey:visit(root.Position) end
 		if not company.horse and not company.techNotified and company.economy.service then
 			local _,eligible = company.progression:horseRequirements()

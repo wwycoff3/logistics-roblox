@@ -1,5 +1,7 @@
 local TextService = game:GetService("TextService")
 local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
+local Geography = require(game.ReplicatedStorage.LogisticsShared.Geography)
+local Overland = require(script.Parent.Overland)
 local Ops = {}
 Ops.__index = Ops
 
@@ -35,6 +37,11 @@ function Ops.new(world, region, tuning, getCompany, notify)
 			if company and root and (root.Position - post.Position).Magnitude <= 15 then self:returnHome(company) end
 		end)
 	end
+	local overland = Overland.place(world, region, function(player, gateId, source)
+		local company = getCompany(player)
+		if company then self:crossGateway(company, gateId, source, getCompany) end
+	end)
+	world.Destroying:Connect(function() overland:Destroy() end)
 	world:SetAttribute("ClockEpoch", workspace:GetServerTimeNow())
 	return self
 end
@@ -95,11 +102,46 @@ local function teleport(player, position)
 	return true
 end
 
+function Ops:setGeography(company, origin)
+	company.overlandOrigin = origin
+	company.player:SetAttribute("OverlandOrigin", origin)
+end
+
+function Ops:crossGateway(company, gateId, source, getCompany)
+	local player = company.player
+	local root, humanoid = rootOf(player)
+	local scale = company.overlandOrigin and Geography.scale.overland or Geography.scale.localWorld
+	if not root or humanoid.SeatPart or company.rider or company.crossing or source ~= scale then return false end
+	local position, destination = Geography.destination(scale, company.overlandOrigin, gateId, root.Position)
+	if not position then return false end
+
+	company.crossing = true
+	if workspace.StreamingEnabled and getCompany then
+		pcall(function() player:RequestStreamAroundAsync(position, 2) end)
+	end
+	company.crossing = nil
+	if getCompany and getCompany(player) ~= company then return false end
+	if rootOf(player) ~= root or company.rider or humanoid.SeatPart
+		or scale ~= (company.overlandOrigin and Geography.scale.overland or Geography.scale.localWorld)
+		or not Geography.destination(scale, company.overlandOrigin, gateId, root.Position) then return false end
+	if not teleport(player, position) then return false end
+
+	company.travelCharacter = player.Character
+	self:setGeography(company, if destination == Geography.scale.overland then gateId else nil)
+	if company.journey then
+		company.journey:discover(Geography.corridor, 2, "visit")
+		if destination == Geography.scale.localWorld then company.journey:visit(position) end
+	end
+	return true
+end
+
 function Ops:returnHome(company)
 	self:dismount(company, false)
 	company.excursion = nil
 	company.player:SetAttribute("ReturnAvailable", nil)
-	return teleport(company.player, self.desk.Position + Vector3.new(1, 1.8, 6))
+	if not teleport(company.player, self.desk.Position + Vector3.new(1, 1.8, 6)) then return false end
+	self:setGeography(company, nil)
+	return true
 end
 
 function Ops:travel(company, target)
@@ -111,6 +153,7 @@ function Ops:travel(company, target)
 			return "Start town travel from headquarters, an explored town's return post, or Ridge Depot."
 		end
 		if teleport(company.player, self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)) then
+			self:setGeography(company, nil)
 			company.excursion = true
 			company.player:SetAttribute("ReturnAvailable", true)
 			return "Arrived at " .. self.region.nodes[target].name .. ". Use the return post to go back."
@@ -137,6 +180,14 @@ end
 function Ops:atTravelStop(company)
 	local root = rootOf(company.player)
 	if not root or company.rider then return false end
+	if company.overlandOrigin then
+		for _, gate in Geography.gates do
+			if company.journey:travelAllowed(gate.place) and (root.Position - gate.miniature).Magnitude <= Geography.gateRange then
+				return true
+			end
+		end
+		return false
+	end
 	for _,id in Config.towns do
 		if company.journey:travelAllowed(id) and (root.Position-self.world[id].TravelPost.Position).Magnitude<=15 then
 			return true
@@ -148,6 +199,10 @@ function Ops:atTravelStop(company)
 end
 
 function Ops:step(company)
+	local player = company.player
+	if company.overlandOrigin and (player.Character ~= company.travelCharacter or not rootOf(player)) then
+		self:setGeography(company, nil)
+	end
 	local rider = company.rider
 	if not rider then return end
 	local root = rootOf(company.player)

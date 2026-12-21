@@ -1,6 +1,7 @@
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local Climate = require(game:GetService("ReplicatedStorage").LogisticsShared.Climate)
+local Geography = require(game.ReplicatedStorage.LogisticsShared.Geography)
 local WeatherView = {}
 
 local function audio(output, name, asset, loop)
@@ -89,7 +90,12 @@ function WeatherView.start(ctx)
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if not root then return end
 		local pos = root.Position
-		local zone = weather:FindFirstChild(Climate.at(ctx.region,pos))
+		local sample = pos
+		if ctx.player:GetAttribute("OverlandOrigin") then
+			local gate = Geography.progress(pos) < 0.5 and Geography.gates.starting or Geography.gates.mountain
+			sample = ctx.region.nodes[gate.place].pos
+		end
+		local zone = weather:FindFirstChild(Climate.at(ctx.region,sample))
 		if not zone then return end
 		local condition = zone:GetAttribute("Condition")
 		local target = Climate.visuals[condition]
