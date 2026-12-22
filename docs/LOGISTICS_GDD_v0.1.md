@@ -83,7 +83,7 @@ The world is entirely fictional, not a compressed representation of Earth. Geogr
 
 The local and regional scales are the prototype focus. The larger scales express the long-term vision, not current implementation commitments. Transportation modes naturally operate at different scales; a mode's typical scale need not be a hard geographical restriction.
 
-World data should distinguish stable place, region and corridor identities from local world coordinates. Future transitions between geographical scales need to preserve meaningful relationships, player ownership and a coherent view of the same company. The exact technical approach to streaming, travel between maps and scale compression is not yet decided.
+World data distinguishes stable place, region and corridor identities from local world coordinates. E.6 pairs full-sized local settlements with a separate, compressed overland landscape. Natural gateways connect the representations. The avatar keeps its size, movement and companion, with a wider view on the overland road. Company services continue across both representations.
 
 ### Hybrid world generation
 
@@ -213,6 +213,8 @@ NPCs should contextualize opportunities and make the world feel personal rather 
 
 E.5 confirms that interregional trade can open new development while local markets remain viable. Reusable regional accomplishments track discovery, connection, service, company presence and development. A regional depot is a physical branch of the same company, with one primary headquarters and unified finances. The initial depot uses a predefined site and existing route and fleet operations.
 
+E.6 establishes caravans as the first dedicated interregional mode. A named leader and attached vehicles move as a formation, use shared road capacity per physical vehicle, and carry freight directly from producer to customer. Players can walk, run or board an eligible automated caravan along the overland pass. Regional exploration remains open. A representative gives the company an introductory opportunity, and a successful delivery opens recurring services and a regional office. Continued trade can bring visible roadside development. Optional overland landmarks and peaceful encounters reward exploration and introduce the geography.
+
 Keep decisions understandable at a glance. Financial reporting distinguishes revenue, operating expenses and profit from capital investments and cash flow. Advanced optimization can reward interested players, but economic complexity must not impede exploration, progression or casual enjoyment.
 
 Current tuning (prices, speeds, road capacity, disruption probabilities and milestone thresholds) lives in the current checkpoint specification and configuration, not the GDD. It is subject to playtest-driven adjustment.
@@ -295,3 +297,4 @@ The following need deliberate future decisions rather than assumptions:
 |---|---|---|
 | 0.1 | 2026-12-19 | Consolidated original vision, accepted prototype direction and confirmed post-E.3 product decisions. Proposed E.4 implementation scope remains separate. |
 | 0.1 E.5 addendum | 2026-12-19 | Recorded approved regional expansion, commercial access and unified regional depot decisions. Checkpoint E.5 governs current implementation. |
+| 0.1 E.6 addendum | 2026-12-21 | Recorded physical overland travel, caravan formations, regional footholds, standardized offices and peaceful roadside discovery. |
