@@ -1,5 +1,6 @@
 local Rules = require(game.ReplicatedStorage.LogisticsShared.TechnologyRules)
 local FreightConfig = require(script.Parent.FreightConfig)
+local Relations = require(script.Parent.RegionalRelations)
 local Progression = {}
 Progression.__index = Progression
 
@@ -64,6 +65,7 @@ function Progression:record(id, quantity, route)
 		self:grow(id)
 		self.notify(self.region.nodes[id].name .. (id == "kingston" and " opened a grain market!" or id == "highridge" and " opened the Valley stone trade!" or " expanded its grain market."), "town", id)
 	end
+	Relations.record(company, route, quantity)
 	self:publish()
 end
 

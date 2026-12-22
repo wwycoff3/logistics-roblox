@@ -1,5 +1,6 @@
 local V = Vector3.new
 local JourneyConfig = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
+local Office = require(script.Parent.CompanyOffice)
 local wood, dark, cream = "995735", "523935", "FFE6AC"
 local function block(parent, name, pos, size, color, rotation, shape)
 	local p = Instance.new("Part")
@@ -104,27 +105,6 @@ end
 function Landscape.updateVehicleIndicator(text, status, name)
 	text.Text = name .. "\n" .. status
 	text.TextColor3 = (status == "Disrupted" or status == "Repairing") and Color3.fromHex("FFCF6D") or Color3.new(1, 1, 1)
-end
-
-local function headquarters(parent, center)
-	local hq = model(parent, "Headquarters")
-	block(hq,"Floor",center,V(24,0.6,22),wood)
-	block(hq,"Back wall",center+V(0,5,-11),V(24,10,1),cream)
-	for _, side in {-1,1} do
-		block(hq,"Side wall",center+V(side*12,5,0),V(1,10,22),cream)
-		block(hq,"Front wall",center+V(side*8,5,11),V(8,10,1),cream)
-	end
-	block(hq,"Lintel",center+V(0,9,11),V(8,2,1),wood)
-	block(hq,"Roof",center+V(0,10.5,0),V(27,1.4,25),"217D7B")
-	local sign = block(hq,"CompanySign",center+V(0,8.6,11.62),V(14,2.3,0.24),dark)
-	sign.Color = Color3.fromHex("E5A94D")
-	signText(sign,"Regional Freight")
-	local desk = block(hq,"DispatchMap",center+V(0,1.8,-4),V(9,3,5),wood)
-	signText(desk,"Dispatch map")
-	block(hq,"MapSheet",center+V(0,3.36,-4),V(7.5,0.1,4.1),"EBD196")
-	for _, x in {-2.4,0,2.4} do
-		block(hq,"MapMarker",center+V(x,3.5,-4+x/3),V(0.8,0.2,0.8),"217D7B")
-	end
 end
 
 function Landscape.horseWagon(parent, pos)
@@ -341,7 +321,7 @@ function Landscape.generate(region)
 		local p = node.pos
 		block(site,"Yard",p,V(38,0.36,34),"EDC888")
 		if id=="depot" then
-			headquarters(site,p+V(21,0,-13))
+			Office.build(site, p + V(21, 0, -13), id, "starting")
 			cart(site,p+V(6,0,5))
 		elseif id=="farm" then
 			house(site,p+V(-27,0,-13),"D95842",dark,node.name)

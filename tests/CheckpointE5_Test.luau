@@ -14,7 +14,10 @@ local Operations = require(modules.PlayerOperations)
 local makeFixture = require(script.Parent.Parent.FleetFixture)
 
 local function fixture(data)
-	data = data or Data.new(101,region)
+	if not data then
+		data = Data.new(101,region)
+		data.mountainRelationship = "established"
+	end
 	local c,f,w = makeFixture(data)
 	c.gravel,c.regionalFreight = data.gravel == true,table.clone(data.regionalFreight or {})
 	c.journey = Journey.new(c,region,w,data.journey)
@@ -167,6 +170,7 @@ return function(t)
 	t.test("mixed teams queue behind a disrupted interregional shipment",function()
 		local data=Data.new(101,region)
 		data.horse=true
+		data.mountainRelationship="established"
 		local c,f,w=fixture(data)
 		for _,id in {"west","north","crossing","pass"} do readyRoad(w,id) end
 		f:addCart(c,"horse")

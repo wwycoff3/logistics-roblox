@@ -44,10 +44,14 @@ Config.entries = {
 }
 Config.starter = {"depot","headquarters","farm","rivercross","west","north","grain","grain_shortcut","grain_via_depot"}
 Config.towns = {"rivercross","kingston","highridge"}
+Config.relationshipNames = {
+	unknown = "Unknown", acquainted = "Acquainted", provisional = "Provisional Partner",
+	established = "Established Partner", trusted = "Trusted Partner",
+}
 Config.regionalStages = {
 	{id="discover",name="Discover Highridge",requirement="Reach Highridge on foot or by riding a vehicle.",page="Map",target="highridge"},
 	{id="connect",name="Connect the mountain district",requirement="Complete grading on Mountain Pass.",page="Map",target="pass"},
-	{id="serve",name="Start interregional service",requirement="Deliver freight on an interregional route.",page="Routes",target="grain_to_highridge"},
+	{id="serve",name="Start interregional service",requirement="Visit Elin in Highridge and complete a first grain delivery.",page="Routes",target="grain_to_highridge"},
 	{id="establish",name="Establish Ridge Depot",requirement="Build the depot at the Ridge Depot site.",page="Map",target="ridge_depot"},
 	{id="develop",name="Develop Highridge",requirement="Deliver 10 units of Valley grain to Highridge.",page="Routes",target="grain_to_highridge"},
 }
@@ -84,6 +88,13 @@ Config.npcs = {
 		dialogue="A graded pass gets freight moving. Gravel gives the road a firmer surface and leaves room for more traffic.",
 		choices={{id="gravel",label="Review the gravel road notes",leads={"gravel_lead"},page="Technology"},
 			{id="depot",label="Mark the depot site",leads={"ridge_depot","ridge_depot_road"},page="Map",target="ridge_depot"}}},
+	highridge_trade = {name="Elin",role="Trade representative",site="highridge",offset=Vector3.new(-27,0,16),
+		dialogue="Welcome to Highridge. Our bakers need Westfield grain. A first shipment lets us see how your company works.",
+		relationship=true, choices={
+			{id="meet",label="Ask about Highridge trade",tier="unknown",leads={"kingston","crossing","pass","highridge"}},
+			{id="accept",label="Accept the first grain delivery",tier="acquainted",page="Routes",target="grain_to_highridge"},
+			{id="status",label="Discuss our partnership"},
+		}},
 }
 Config.surveyPosition = Vector3.new(-55,10,-18)
 

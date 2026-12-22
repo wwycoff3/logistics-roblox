@@ -116,6 +116,8 @@ function Management:show(page,id)
 			or self.ctx.fleet[id]:GetAttribute("Callsign")
 	elseif page == "Vehicles" then
 		self.inspect = id
+	elseif page == "Dispatch" then
+		self.officeRegion = id == "mountain" and id or nil
 	elseif page == "NPC" then
 		self.npc = id
 	elseif page == "Routes" then
@@ -276,7 +278,7 @@ function Management:refresh()
 			ctx.open(nil)
 		end)
 	elseif page == "Dispatch" then
-		self.board:refresh(self)
+		self.board:refresh(self,self.officeRegion)
 		self:row("DispatchObjectives", "View objectives", function() ctx.open("Objectives") end)
 	elseif page == "Objectives" then
 		JourneyUI.objectives(self, ctx)

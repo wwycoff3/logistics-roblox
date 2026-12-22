@@ -1,6 +1,7 @@
 local Roads = require(game:GetService("ReplicatedStorage").LogisticsShared.RoadNetwork)
 local Disruption = require(script.Parent.TripDisruption)
 local Traffic = require(script.Parent.Traffic)
+local Relations = require(script.Parent.RegionalRelations)
 local Fleet = {}
 Fleet.__index = Fleet
 
@@ -495,6 +496,8 @@ function Fleet:assign(company, cartId, routeId, now)
 		return "Cart is assigned to this route."
 	end
 	if cart.pending and cart.pending.route == route then return "Reassignment already queued." end
+	local tradeRestriction = Relations.request(company, cart, route)
+	if tradeRestriction then return tradeRestriction end
 	if route.requiresGrowth and not company.grownTowns[route.requiresGrowth] then
 		return "This market opens when the town grows."
 	end

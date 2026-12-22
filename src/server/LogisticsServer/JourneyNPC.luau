@@ -1,4 +1,5 @@
 local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
+local Relations = require(script.Parent.RegionalRelations)
 local NPC = {}
 local range = 13
 
@@ -45,11 +46,29 @@ function NPC.place(world,region,getCompany)
 		piece(model,"Hat",p+Vector3.yAxis*4.51,Vector3.new(1.65,0.38,1.44),shirt)
 		local prompt = Instance.new("ProximityPrompt")
 		prompt.ObjectText, prompt.ActionText = spec.name.." • "..spec.role,"Talk"
-		prompt.MaxActivationDistance, prompt.ClickablePrompt, prompt.Parent = range,true,body
-		prompt.Triggered:Connect(function(player)
+		prompt.MaxActivationDistance, prompt.ClickablePrompt = range,true
+		local marker = Instance.new("Attachment",body)
+		marker.Position = Vector3.new(0,1.6,0)
+		prompt.RequiresLineOfSight, prompt.Parent = not spec.relationship,marker
+		local function talk(player)
 			local company = getCompany(player)
 			if company and nearby(company,region,spec) then company.notify("","npc",id) end
-		end)
+		end
+		prompt.Triggered:Connect(talk)
+		if spec.relationship then
+			local click = Instance.new("ClickDetector",model)
+			click.MaxActivationDistance = range
+			click.MouseClick:Connect(talk)
+			local sign = Instance.new("BillboardGui", marker)
+			sign.Size = UDim2.fromOffset(142, 24)
+			sign.StudsOffsetWorldSpace = Vector3.yAxis*1.8
+			sign.MaxDistance = 35
+			local title = Instance.new("TextLabel", sign)
+			title.Size, title.BackgroundTransparency = UDim2.fromScale(1,1),1
+			title.Font, title.TextSize = Enum.Font.GothamBold,13
+			title.TextColor3, title.TextStrokeTransparency = Color3.fromHex("FFF4CE"),0.25
+			title.Text = spec.name.." • Trade representative"
+		end
 	end
 end
 
@@ -58,6 +77,17 @@ function NPC.choose(company, region, id, choiceId)
 	if not spec or not nearby(company,region,spec) then return "Move closer to the guide." end
 	for _,choice in spec.choices do
 		if choice.id~=choiceId then continue end
+		if spec.relationship then
+			if choice.tier == company.mountainRelationship then
+				for _, lead in choice.leads or {} do company.journey:discover(lead,1,"npc:"..id) end
+				company.journey:updateKnowledge()
+			end
+			local response = Relations.choose(company,choiceId)
+			if choiceId == "accept" and company.mountainRelationship == "provisional" then
+				company.notify("","journeyLink",choice.page,choice.target)
+			end
+			return response
+		end
 		for _,lead in choice.leads do company.journey:discover(lead,1,"npc:"..id) end
 		company.journey:updateKnowledge()
 		local target = choice.target

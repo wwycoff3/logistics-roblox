@@ -3,6 +3,7 @@ local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
 local Geography = require(game.ReplicatedStorage.LogisticsShared.Geography)
 local Overland = require(script.Parent.Overland)
 local OverlandVehicles = require(script.Parent.OverlandVehicles)
+local Office = require(script.Parent.CompanyOffice)
 local Ops = {}
 Ops.__index = Ops
 
@@ -22,14 +23,14 @@ local function prompt(part, action, callback)
 	trigger.Triggered:Connect(callback)
 end
 
-function Ops.new(world, region, tuning, getCompany, notify)
+function Ops.new(world, region, tuning, getCompany)
 	local hq = world[region.start.depot].Headquarters
 	local self = setmetatable({world = world, region = region, tuning = tuning, desk = hq.DispatchMap,
-		sign = hq.CompanySign.Sign:FindFirstChildOfClass("TextLabel")}, Ops)
-	prompt(self.desk, "Open dispatch map", function(player)
-		local company = getCompany(player)
-		if company and self:atHeadquarters(player) then notify(player, "", "dispatch") end
-	end)
+		headquarters = hq}, Ops)
+	Office.bind(hq, getCompany, {
+		open = function(company, regionId) company.notify("", "dispatch", regionId) end,
+		rename = function(company) company.notify("", "journeyLink", "Rename", "company") end,
+	})
 	for _, id in Config.towns do
 		local post = world[id].TravelPost
 		prompt(post, "Return to headquarters", function(player)
@@ -53,15 +54,26 @@ end
 
 function Ops:atHeadquarters(player)
 	local root = rootOf(player)
-	if not root then return false end
-	local d = root.Position - self.desk.Position
-	return math.abs(d.X) < 11.6 and d.Z > -6.5 and d.Z < 14.4 and math.abs(d.Y) < 7
+	return root ~= nil and Office.contains(self.desk, root.Position)
+end
+
+function Ops:regionalOffice(company)
+	local id = self.tuning.regionalDepot.id
+	if not company.journey:travelAllowed(id) then return nil end
+	local yard = self.world:FindFirstChild(id)
+	return yard and yard:FindFirstChild("RegionalDepot")
+end
+
+function Ops:dispatchRegion(company)
+	if self.headquarters and Office.canUse(self.headquarters, company) then return "starting" end
+	local office = self:regionalOffice(company)
+	if office and Office.canUse(office, company) then return "mountain" end
 end
 
 function Ops:setCompanyName(company, name)
 	company.name = name
 	company.player:SetAttribute("CompanyName", name)
-	self.sign.Text = name
+	Office.setSign(self.headquarters, name)
 end
 
 function Ops.filterName(player, raw, length)
@@ -172,20 +184,29 @@ function Ops:returnHome(company)
 	self:dismount(company, false)
 	company.excursion = nil
 	company.player:SetAttribute("ReturnAvailable", nil)
-	if not teleport(company.player, self.desk.Position + Vector3.new(1, 1.8, 6)) then return false end
+	local arrival = self.headquarters and Office.arrival(self.headquarters) or self.desk.Position + Vector3.new(1, 1.8, 6)
+	if not teleport(company.player, arrival) then return false end
 	self:setGeography(company, nil)
 	return true
 end
 
 function Ops:travel(company, target)
 	local fromHQ = self:atHeadquarters(company.player)
+	if target == self.region.start.depot then
+		if company.rider or company.crossing then return "Finish the current journey before fast travel." end
+		if not fromHQ and not self:atTravelStop(company) then return "Start fast travel from a company office or travel post." end
+		return self:returnHome(company) and "Returned to headquarters." or "Wait for your character to respawn."
+	end
 	if table.find(Config.towns,target) or target == self.tuning.regionalDepot.id then
 		if company.rider then return "Dismount before fast travel." end
+		if company.crossing then return "Finish the current journey before fast travel." end
 		if not company.journey:travelAllowed(target) then return "Visit this town on foot to unlock travel." end
 		if not fromHQ and not self:atTravelStop(company) then
 			return "Start town travel from headquarters, an explored town's return post, or Ridge Depot."
 		end
-		if teleport(company.player, self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)) then
+		local office = target == self.tuning.regionalDepot.id and self:regionalOffice(company)
+		local arrival = office and Office.arrival(office) or self.region.nodes[target].pos + Vector3.new(0, 3.3, 16)
+		if teleport(company.player, arrival) then
 			self:setGeography(company, nil)
 			company.excursion = true
 			company.player:SetAttribute("ReturnAvailable", true)
@@ -226,6 +247,8 @@ function Ops:atTravelStop(company)
 			return true
 		end
 	end
+	local office = self:regionalOffice(company)
+	if office and Office.canTravel(office, company) then return true end
 	local depot = self.tuning.regionalDepot.id
 	return company.journey:travelAllowed(depot)
 		and (root.Position-self.region.nodes[depot].pos).Magnitude<=25

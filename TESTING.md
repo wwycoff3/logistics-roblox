@@ -20,6 +20,7 @@ These run independently of Codex. All test files are ModuleScripts. In Studio, c
 | E.5 source plus playtest fixes | E.4 case modules plus `CheckpointE5_Test` | 44 |
 | E.6 Phase 1 | E.5 case modules plus `CheckpointE6_Test` | 46 |
 | E.6 Phase 2 | Phase 1 plus `CaravanFleet_Test`, `CaravanPersistence_Test` and `CaravanRide_Test` | 56 |
+| E.6 Phase 3 | Phase 2 plus `RegionalRelations_Test` and `RegionalOffice_Test` | 63 |
 
 The companion suite depends on E.3 game modules. Use the E.2 file from the E.2 source revision for a clean E.2 checkout. Keep fixtures outside `Cases`.
 
@@ -51,6 +52,8 @@ Record the revision or dirty source, place and adapter, command, expected and ac
 For the E.6 geographical round trip, dispatch the starter cart and adopt the dog before using the Mountain Pass prompt east of Kingston. Walk along the overland pass, enter Highridge and confirm the local discovery. Leave via the local gateway west of Highridge, run across the overland road and enter the Valley. Check that the camera zoom and dog recover at each end and the starter cart continues its freight cycle. Time avatar travel separately from locating the gateways.
 
 Run `RunUnitTest("Caravan", 20)` for formation membership, weighted corridor capacity, pending redirects, saved returns and overland boarding. In Play, research Caravan Transportation, buy a leader, attach an idle ox, and verify that the ox cannot be dispatched independently. Dispatch the leader across the pass, approach its overland wagon, board, and observe the journey status. Dismount and reconcile the freight ledger after the leader returns. Keep cloud disabled for synthetic in-memory profiles.
+
+Run `RunUnitTest("Regional", 20)` for relationship migration, the introductory grain assignment and office interaction boundaries. In Play, enter Highridge as an unknown company, speak to Elin, accept the delivery and check the change at the first paid unload. After building Ridge Depot, enter through its front doorway, open local dispatch and the regional map, then return to the primary headquarters from the dispatch panel or travel post.
 
 ## Manual and visual playtests
 

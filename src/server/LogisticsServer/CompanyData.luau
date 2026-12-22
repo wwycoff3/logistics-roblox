@@ -1,5 +1,6 @@
 local Accounts = require(script.Parent.Accounts)
 local Journey = require(script.Parent.Journey)
+local Relations = require(script.Parent.RegionalRelations)
 local Data = {}
 local VERSION = 1
 
@@ -21,6 +22,7 @@ function Data.migrate(data, region)
 	data.journey.stages = data.journey.stages or {}
 	if data.gravel == nil then data.gravel = false end
 	if data.caravanUnlocked == nil then data.caravanUnlocked = false end
+	Relations.migrate(data)
 	data.regionalFreight = data.regionalFreight or {}
 	if data.companion then return end
 	local towns = region.adoptionTowns
@@ -31,6 +33,7 @@ end
 function Data.new(ownerId, region)
 	local data = {
 		version = VERSION, ownerId = ownerId, credits = region.start.credits, horse = false,
+		mountainRelationship = "unknown",
 		vehicles = {{kind = "ox", node = region.start.depot, paused = false}}, roads = {},
 		deliveredByTown = {}, grownTowns = {}, journey = Journey.initial(region,false),
 		economy = {accounts = Accounts.empty(), revenue = 0, bonuses = 0, expenses = 0, advance = 0, contractUnits = 0, contractComplete = false,
@@ -108,6 +111,7 @@ function Data.valid(data, ownerId, region, tuning, config)
 		or not number(data.credits) or type(data.horse) ~= "boolean" or not validName(data.name) then return false end
 
 	if data.journey ~= nil and not Journey.valid(data.journey,region) then return false end
+	if data.mountainRelationship ~= nil and not Relations.valid(data.mountainRelationship) then return false end
 	if data.gravel ~= nil and type(data.gravel) ~= "boolean" then return false end
 	if data.caravanUnlocked ~= nil and type(data.caravanUnlocked) ~= "boolean" then return false end
 	local freight = data.regionalFreight
@@ -217,6 +221,7 @@ function Data.capture(company, projects, world, region, now, fleet)
 			milestones=table.clone(journey.milestones), legacyTravel=journey.legacyTravel},
 		version = VERSION, ownerId = company.ownerId, credits = company.credits, horse = company.horse,
 		caravanUnlocked = company.caravanUnlocked == true,
+		mountainRelationship = company.mountainRelationship,
 		gravel = company.gravel == true, regionalFreight = table.clone(company.regionalFreight or {}),
 		regionalDepot = depot and {remaining = math.max(0, (depot.finish or now) - now)},
 		name = company.savedName or company.name,

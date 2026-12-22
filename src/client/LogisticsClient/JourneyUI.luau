@@ -74,6 +74,8 @@ function JourneyUI.objectives(menu, ctx)
 		end
 	end
 	menu:heading("RegionalObjectives", "Mountain expansion")
+	local relation = ctx.player:GetAttribute("MountainRelationship") or "unknown"
+	menu:row("MountainRelationship", "Highridge trade • " .. Config.relationshipNames[relation])
 	local hasNext = false
 	for _, stage in Config.regionalStages do
 		local done = JourneyUI.progress(ctx, "Stage_mountain_" .. stage.id) == true
@@ -96,7 +98,10 @@ function JourneyUI.npc(menu, ctx, id)
 	local site = ctx.region.nodes[npc.site]
 	menu:heading("NPCRole", site and (npc.role .. " · " .. site.name) or npc.role)
 	menu:row("NPCDialogue", npc.dialogue)
+	local relation = ctx.player:GetAttribute("MountainRelationship") or "unknown"
+	if npc.relationship then menu:row("NPCRelationship", Config.relationshipNames[relation]) end
 	for _, choice in npc.choices do
+		if choice.tier and choice.tier ~= relation then continue end
 		menu:row("NPCChoice_" .. id .. "_" .. choice.id, choice.label, function()
 			ctx.send("NPCChoice", id, choice.id)
 		end)

@@ -84,6 +84,8 @@ function ctx.regionalDepot()
 	if finish > 0 then return ("Building • %ds left"):format(math.max(0,math.ceil(finish-workspace:GetServerTimeNow()))) end
 	local quality = world.pass:GetAttribute("Quality")
 	if quality ~= "graded" and quality ~= "gravel" then return "Grade the mountain pass to build" end
+	local relation = player:GetAttribute("MountainRelationship")
+	if relation ~= "established" and relation ~= "trusted" then return "Complete Highridge’s introductory grain delivery to build" end
 	return ("%d credits • %ds construction"):format(spec.price,spec.seconds), true
 end
 function ctx.carts()
@@ -286,7 +288,8 @@ local function updateSelection()
 			local service = count>0 and ("%d active interregional routes"):format(count)
 				or journey:GetAttribute("Stage_mountain_serve") and "Service established" or "Service pending"
 			local depot = ctx.regionalDepot()
-			detail.Text = ("%s • %s\n%s • %s\nDepot: %s"):format(region.regions.mountain.name,status,access,service,
+			local relation = JourneyConfig.relationshipNames[player:GetAttribute("MountainRelationship")] or "Unknown"
+			detail.Text = ("%s • %s\n%s • %s\n%s • Depot: %s"):format(region.regions.mountain.name,status,access,service,relation,
 				depot or "Undiscovered")
 			return
 		end
@@ -614,7 +617,7 @@ request.OnClientEvent:Connect(function(message)
 	hud:push(message)
 end)
 milestone.OnClientEvent:Connect(function(message,kind,id,target)
-	if kind == "dispatch" then ctx.open("Dispatch")
+	if kind == "dispatch" then ctx.open("Dispatch",id)
 	elseif kind == "unlock" then hud:push(message,"Vehicles")
 	elseif kind == "technology" then hud:push(message,"Technology")
 	elseif kind == "road" then hud:push(message,"Map",id)

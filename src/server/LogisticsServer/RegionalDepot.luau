@@ -1,3 +1,5 @@
+local Office = require(script.Parent.CompanyOffice)
+local Relations = require(script.Parent.RegionalRelations)
 local Depot = {}
 
 local function part(parent,name,position,size,color)
@@ -31,7 +33,7 @@ function Depot.place(world,region,tuning,getCompany,operations)
 	prompt.Triggered:Connect(function(player)
 		local company = getCompany(player)
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		if company and root and (root.Position-marker.Position).Magnitude<=12 then company.notify("","dispatch") end
+		if company and root and (root.Position-marker.Position).Magnitude<=12 then company.notify("","dispatch","mountain") end
 	end)
 	return setmetatable(self,{__index=Depot})
 end
@@ -40,6 +42,7 @@ function Depot:build(company,now)
 	if company.regionalDepot then return "Ridge Depot is already commissioned." end
 	local spec = self.tuning.regionalDepot
 	if company.journey:level(spec.id)==0 then return "Discover the Ridge Depot site first." end
+	if not Relations.established(company) then return "Establish a commercial partnership with Highridge first." end
 	local quality = company.journey.world.pass:GetAttribute("Quality")
 	if quality~="graded" and quality~="gravel" then return "Grade Mountain Pass first." end
 	if not company.economy:canInvest(spec.price) then return "Set aside "..spec.price.." available credits." end
@@ -70,43 +73,20 @@ function Depot:show(company,now)
 	end
 	if self.foundation then self.foundation:Destroy() self.foundation=nil end
 	if not self.building then
-		local building = Instance.new("Model")
-		building.Name,building.Parent = "RegionalDepot",self.yard
-		part(building,"Timber office",self.center+Vector3.yAxis*4,Vector3.new(18,8,11),"B6A589")
-		part(building,"Metal roof",self.center+Vector3.yAxis*8.4,Vector3.new(20,1,13),"35636B")
-		part(building,"Door",self.center+Vector3.new(0,2.4,5.65),Vector3.new(3.6,4.8,0.3),"624C38")
-		for _,x in {-5,5} do
-			part(building,"Window",self.center+Vector3.new(x,4,5.65),Vector3.new(2.7,2.6,0.3),"567E92")
-		end
-		local door = building.Door
-		local rename = Instance.new("ProximityPrompt")
-		rename.ActionText,rename.ObjectText,rename.Parent = "Rename company","Ridge Depot",door
-		rename.UIOffset = Vector2.new(0,-55)
-		rename.Triggered:Connect(function(player)
-			local owner = self.getCompany(player)
-			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-			if owner and root and (root.Position-door.Position).Magnitude<=12 then
-				owner.notify("","journeyLink","Rename","company")
-			end
-		end)
-		local post = part(building,"Return post",self.center+Vector3.new(-12,2,6),Vector3.new(1,4,1),"624C38")
-		local returnPrompt = Instance.new("ProximityPrompt")
-		returnPrompt.ActionText,returnPrompt.Parent = "Return to headquarters",post
-		returnPrompt.Triggered:Connect(function(player)
-			local owner = self.getCompany(player)
-			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-			if owner and root and (root.Position-post.Position).Magnitude<=12 then self.operations:returnHome(owner) end
-		end)
-		self.building = building
+		self.building = Office.build(self.yard, self.center, self.tuning.regionalDepot.id, "mountain")
+		Office.bind(self.building, self.getCompany, {
+			open = function(owner, regionId) owner.notify("", "dispatch", regionId) end,
+			rename = function(owner) owner.notify("", "journeyLink", "Rename", "company") end,
+			travel = function(owner) self.operations:returnHome(owner) end,
+		})
 	end
-	self.marker.ProximityPrompt.ObjectText = "Ridge Depot dispatch"
+	self.marker.Transparency, self.marker.CanCollide = 1, false
+	self.marker.ProximityPrompt.Enabled, self.markerText.Visible = false, false
 	self:rename(company)
 end
 
 function Depot:rename(company)
-	if company.regionalDepot and not company.regionalDepot.finish then
-		self.markerText.Text = (company.name or "Company").." • Ridge Depot"
-	end
+	if self.building then Office.setSign(self.building, company.name or self.tuning.defaultCompanyName) end
 end
 
 function Depot:step(company,now)

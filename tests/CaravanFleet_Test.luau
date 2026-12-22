@@ -8,6 +8,7 @@ local makeFixture = require(script.Parent.Parent.FleetFixture)
 local function fixture()
 	local data = Data.new(101, region)
 	data.roads.pass, data.caravanUnlocked = true, true
+	data.mountainRelationship = "established"
 	table.insert(data.vehicles, {kind = "caravan", node = region.start.depot, paused = false})
 	table.insert(data.vehicles, {kind = "ox", node = region.start.depot, paused = false})
 	local company, fleet, world = makeFixture(data)

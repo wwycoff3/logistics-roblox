@@ -4,10 +4,21 @@ local Region = require(game:GetService("ReplicatedStorage").LogisticsShared.Regi
 local Dispatch = {}
 Dispatch.__index = Dispatch
 
-local function project(pos)
+local function project(pos, regionId)
 	local valley, mountain = Region.regions.starting, Region.regions.mountain
-	return Vector2.new(0.04 + 0.92*(pos.X-valley.min.X)/(mountain.max.X-valley.min.X),
-		0.08 + 0.84*(pos.Z-mountain.min.Z)/(mountain.max.Z-mountain.min.Z))
+	local area = regionId and Region.regions[regionId]
+	local minimum = area and area.min or valley.min:Min(mountain.min)
+	local maximum = area and area.max or valley.max:Max(mountain.max)
+	return Vector2.new(0.04 + 0.92*(pos.X-minimum.X)/(maximum.X-minimum.X),
+		0.08 + 0.84*(pos.Z-minimum.Z)/(maximum.Z-minimum.Z))
+end
+
+local function inRegion(ctx, id, regionId)
+	return not regionId or (ctx.region.nodes[id] and (ctx.region.nodes[id].region or "starting") == regionId)
+end
+
+local function includesRoute(ctx, route, regionId)
+	return route and (inRegion(ctx, route.from, regionId) or inRegion(ctx, route.to, regionId))
 end
 
 local function pin(ctx,map,label,pos,page,id)
@@ -29,6 +40,7 @@ local function makeMap(ctx,parent)
 	local map = Instance.new("Frame")
 	map.Name, map.LayoutOrder = "OperationsMap",2
 	map.Size, map.BackgroundColor3 = UDim2.new(1,-7,0,180),Color3.fromHex("EBD9A8")
+	map.ClipsDescendants = true
 	map.Parent = parent
 	Instance.new("UICorner",map)
 	local river = Instance.new("Frame")
@@ -46,17 +58,33 @@ local function makeMap(ctx,parent)
 	locations.survey = pin(ctx,map,"S",project(JourneyConfig.surveyPosition),"Map","survey")
 	local overlook = JourneyConfig.geography.ridge_overlook
 	locations.ridge_overlook = pin(ctx,map,"O",project(overlook.position),"Map","ridge_overlook")
-	return {frame = map, locations = locations, links = {}, dots = {}}
+	return {frame = map, river = river, locations = locations, links = {}, dots = {}}
 end
 
-local function update(ctx,board)
+local function update(ctx,board,regionId)
+	if board.regionId ~= regionId then
+		for _, parts in board.links do
+			for _, segment in parts.lines do segment.part:Destroy() end
+		end
+		table.clear(board.links)
+		board.regionId = regionId
+	end
+	board.river.Visible = not regionId
 	for id,item in board.locations do
 		local discovery = ctx.discovery(id)
-		item.Visible = discovery > 0
+		local spec = JourneyConfig.geography[id]
+		local belongs = inRegion(ctx,id,regionId) or (spec and spec.parent == regionId)
+		item.Visible = discovery > 0 and belongs
+		if item.Visible then
+			local position = ctx.region.nodes[id] and ctx.region.nodes[id].pos or (spec and spec.position)
+				or JourneyConfig.surveyPosition
+			local point = project(position,regionId)
+			item.Position = UDim2.fromScale(point.X,point.Y)
+		end
 		item.BackgroundColor3 = discovery == 1 and ctx.known or ctx.teal
 	end
 	for id,link in ctx.region.links do
-		if ctx.discovery(id) == 0 then continue end
+		if ctx.discovery(id) == 0 or not includesRoute(ctx,link,regionId) then continue end
 		local road = ctx.world[id]
 		local alignment = road:GetAttribute("Alignment") or "direct"
 		local parts = board.links[id]
@@ -66,9 +94,9 @@ local function update(ctx,board)
 			board.links[id] = parts
 			local points = table.clone(alignment == "western" and link.alternate or link.via)
 			table.insert(points,ctx.region.nodes[link.to].pos)
-			local a = project(ctx.region.nodes[link.from].pos)
+			local a = project(ctx.region.nodes[link.from].pos,regionId)
 			for _,pos in points do
-				local b = project(pos)
+				local b = project(pos,regionId)
 				local line = Instance.new("Frame")
 				line.AnchorPoint, line.BorderSizePixel = Vector2.new(0.5,0.5),0
 				line.Position = UDim2.fromScale((a.X+b.X)/2,(a.Y+b.Y)/2)
@@ -88,9 +116,9 @@ local function update(ctx,board)
 		end
 	end
 	for cart,asset in ctx.assets do
-		local point = project(asset:GetPivot().Position)
+		local point = project(asset:GetPivot().Position,regionId)
 		local dot = board.dots[cart]
-		if cart:GetAttribute("CaravanLeaderId") then
+		if cart:GetAttribute("CaravanLeaderId") or point.X < 0 or point.X > 1 or point.Y < 0 or point.Y > 1 then
 			if dot then dot.Visible = false end
 			continue
 		end
@@ -106,7 +134,7 @@ local function update(ctx,board)
 		local offset = 0
 		for id,node in ctx.region.nodes do
 			if ctx.discovery(id) == 0 then continue end
-			local delta = (point-project(node.pos))*board.frame.AbsoluteSize
+			local delta = (point-project(node.pos,regionId))*board.frame.AbsoluteSize
 			if delta.Magnitude < 20 then
 				offset = (point.Y > 0.82 and -1 or 1)*(20-delta.Magnitude)
 				break
@@ -139,13 +167,15 @@ function Dispatch.new(ctx,scroll)
 	return setmetatable({ctx=ctx, board=board, map=board.frame, wall=wall, summary=summary},Dispatch)
 end
 
-function Dispatch:status()
+function Dispatch:status(regionId)
 	local ctx = self.ctx
 	local active,idle,disrupted,projects,count = 0,0,0,0,0
 	local services = {}
 	for _,cart in ctx.fleet:GetChildren() do
 		if cart:GetAttribute("CaravanLeaderId") then continue end
 		local state, route = cart:GetAttribute("Status"),cart:GetAttribute("RouteId")
+		if regionId and not (includesRoute(ctx,ctx.routes[route],regionId)
+			or (not route and inRegion(ctx,cart:GetAttribute("RedeployTo") or cart:GetAttribute("Node"),regionId))) then continue end
 		if state == "Idle" or state == "Paused" then idle += 1
 		elseif state == "Disrupted" or state == "Repairing" then disrupted += 1
 		else active += 1 end
@@ -154,10 +184,14 @@ function Dispatch:status()
 			count += 1
 		end
 	end
-	for id in ctx.region.links do
-		if ctx.world[id]:GetAttribute("State") == "Building" then projects += 1 end
+	for id, link in ctx.region.links do
+		if includesRoute(ctx,link,regionId) and ctx.world[id]:GetAttribute("State") == "Building" then projects += 1 end
 	end
 	local a = ctx.player:GetAttributes()
+	if regionId then
+		return ("%s\n%s\n%d active services • %d units in operation\n%d disrupted • %d idle/paused\n%d road projects • %d company credits available"):format(
+			a.CompanyName, ctx.region.regions[regionId].name, count, active, disrupted, idle, projects, a.AvailableCredits)
+	end
 	return ("%s\n%d available credits\nFreight %d   •   Op. profit %d\n%d routes   •   %d active units\n%d disrupted   •   %d idle/paused\n%d road projects"):format(
 		a.CompanyName,a.AvailableCredits,a.FreightRevenue,a.OperatingProfit,count,active,disrupted,idle,projects)
 end
@@ -167,25 +201,35 @@ function Dispatch:refreshWall()
 	self.summary.Text = self:status()
 end
 
-function Dispatch:refresh(menu)
+function Dispatch:refresh(menu,regionId)
 	local ctx = self.ctx
-	menu:heading("BoardTitle","NETWORK   •   Tap a town or vehicle number")
+	local title = regionId and ctx.region.regions[regionId].name or "Network"
+	menu:heading("BoardTitle",title:upper() .. "   •   Tap a town or vehicle number")
 	menu.index += 1
-	update(ctx,self.board)
-	menu:row("CompanySummary",self:status())
+	update(ctx,self.board,regionId)
+	menu:row("CompanySummary",self:status(regionId))
 	menu:row("Legend","Blue pins are known. Green pins are explored. Teal lines carry assignments. Thicker lines mark graded and gravel roads. Orange marks road work.")
+	if regionId then
+		menu:row("LocalMap","Open " .. title .. " map",function() ctx.open("Map",regionId) end)
+	end
 	menu:row("StrategicMap","Open regional map",function() ctx.open("Map","regions") end)
+	if regionId and ctx.player:GetAttribute("RegionalDepotReady") then
+		menu:row("TravelHeadquarters","Fast travel to headquarters",function()
+			ctx.open(nil)
+			ctx.send("Travel",ctx.region.start.depot)
+		end)
+	end
 	local depot, canBuild = ctx.regionalDepot()
 	if depot then
 		local site = ctx.tuning.regionalDepot.id
 		menu:row("RegionalDepot","Ridge Depot • " .. depot,function() ctx.open("Map",site) end)
 		if canBuild then
 			menu:row("BuildRegionalDepot","Build Ridge Depot",function() ctx.send("BuildDepot",site) end)
-		elseif ctx.travelAllowed(site) then
+		elseif ctx.travelAllowed(site) and not regionId then
 			menu:row("TravelRegionalDepot","Fast travel to Ridge Depot",function() ctx.open("Travel",site) end)
 		end
 	end
-	if ctx.discovery("grain_to_kingston") > 0 then
+	if not regionId and ctx.discovery("grain_to_kingston") > 0 then
 		menu:row("Market",ctx.world.kingston:GetAttribute("Expanded") and "Kingston now accepts grain  →  Routes"
 			or "Grow Kingston to open grain demand  →  Routes",function() ctx.open("Routes","grain_to_kingston") end)
 	end
@@ -204,6 +248,8 @@ function Dispatch:refresh(menu)
 	for _,cart in ctx.carts() do
 		if cart:GetAttribute("CaravanLeaderId") then continue end
 		local route = ctx.routes[cart:GetAttribute("RouteId")]
+		if regionId and not (includesRoute(ctx,route,regionId)
+			or (not route and inRegion(ctx,cart:GetAttribute("RedeployTo") or cart:GetAttribute("Node"),regionId))) then continue end
 		local service = if not route then "Unassigned"
 			elseif ctx.discovery(route.id) > 0 then route.cargo .. " → " .. ctx.region.nodes[route.to].name
 			else "Assigned"
@@ -212,6 +258,11 @@ function Dispatch:refresh(menu)
 		menu:row("Visit_"..cart.Name,("%d   •   %s   •   %s\n%s"):format(cart:GetAttribute("Number"),cart:GetAttribute("Callsign"),
 			cart:GetAttribute("Status"),service),
 			function() ctx.open("Vehicles",cart.Name) end)
+	end
+	if regionId then
+		for _, page in {"Routes", "Vehicles", "Finances", "Technology"} do
+			menu:row("Office_" .. page, page, function() ctx.open(page) end)
+		end
 	end
 	menu:row("RenameHQ","Rename company",function() ctx.open("Rename","company") end)
 end

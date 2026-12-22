@@ -21,6 +21,7 @@ local NPC = require(script.Parent:WaitForChild("JourneyNPC"))
 local Infrastructure = require(script.Parent:WaitForChild("Infrastructure"))
 local Depot = require(script.Parent:WaitForChild("RegionalDepot"))
 local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
+local Relations = require(script.Parent:WaitForChild("RegionalRelations"))
 
 landscape.generate(region)
 local world = workspace.LogisticsRegion
@@ -53,9 +54,7 @@ local function currentCompany(player)
 		and active.session.expires > os.time() + 2 then return active.company end
 	return nil
 end
-local operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
-	milestone:FireClient(player, ...)
-end)
+local operations = PlayerOperations.new(world, region, tuning, currentCompany)
 
 NPC.place(world,region,currentCompany)
 
@@ -70,9 +69,7 @@ local function resetWorld()
 	weather = Weather.new(world, workspace:GetServerTimeNow())
 	fleet = Fleet.new(region, tuning, world, landscape)
 	NPC.place(world,region,currentCompany)
-	operations = PlayerOperations.new(world, region, tuning, currentCompany, function(player, ...)
-		milestone:FireClient(player, ...)
-	end)
+	operations = PlayerOperations.new(world, region, tuning, currentCompany)
 	infrastructure = Infrastructure.new(region,tuning,world,landscape,fleet,currentCompany)
 	depot = Depot.place(world,region,tuning,currentCompany,operations)
 end
@@ -128,6 +125,7 @@ local function initialize(player)
 		depot = region.start.depot, fleet = {}, cartsById = {}, nextRequest = 0, lastRequestId = 0,
 		revenueNotified = data.economy.revenue >= tuning.notifications.revenueMilestone,
 		horse = data.horse, caravanUnlocked = data.caravanUnlocked == true, gravel = data.gravel == true,
+		mountainRelationship = data.mountainRelationship,
 		regionalFreight = data.regionalFreight or {}, deliveredByTown = data.deliveredByTown, grownTowns = data.grownTowns,
 		landscape = landscape, notify = function(...) milestone:FireClient(player, ...) end,
 	}
@@ -150,6 +148,7 @@ local function initialize(player)
 		fleet:initialize(company, player, vehicles)
 		fleet:restore(company, data.vehicles, now)
 		company.journey = Journey.new(company,region,world,data.journey)
+		Relations.publish(company)
 		operations:setCompanyName(company, displayName or tuning.defaultCompanyName)
 		depot:rename(company)
 		if not displayName then company.savedName = data.name end
@@ -239,7 +238,8 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 	elseif action == "Travel" and type(target) == "string" and value == nil then
 		message = operations:travel(company, target)
 	elseif action == "OpenDispatch" and target == nil and value == nil then
-		if operations:atHeadquarters(player) then milestone:FireClient(player, "", "dispatch") end
+		local officeRegion = operations:dispatchRegion(company)
+		if officeRegion then milestone:FireClient(player, "", "dispatch", officeRegion) end
 		return
 	elseif action == "ReturnHQ" and target == nil and value == nil and company.excursion then
 		operations:returnHome(company)
