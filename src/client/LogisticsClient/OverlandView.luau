@@ -30,8 +30,11 @@ function View.start(ctx)
 
 	local originalMin, originalMax = player.CameraMinZoomDistance, player.CameraMaxZoomDistance
 	local originalFov = workspace.CurrentCamera.FieldOfView
+	local localZoom, transitionNumber = nil, 0
 	local tween
 	local function apply(animate)
+		transitionNumber += 1
+		local current = transitionNumber
 		local origin = player:GetAttribute("OverlandOrigin")
 		if ctx.page == "Map" then ctx.open(nil) end
 		local camera = workspace.CurrentCamera
@@ -39,6 +42,10 @@ function View.start(ctx)
 		if origin then
 			player.CameraMaxZoomDistance = 65
 			player.CameraMinZoomDistance = 26
+			localZoom = math.clamp((camera.CFrame.Position-camera.Focus.Position).Magnitude, originalMin, originalMax)
+			task.delay(0.28, function()
+				if ctx.world.Parent and transitionNumber == current then player.CameraMinZoomDistance = 5 end
+			end)
 			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 			if root and camera.CameraType == Enum.CameraType.Custom then
 				local focus = root.Position + Vector3.new(0, 3, 0)
@@ -46,7 +53,11 @@ function View.start(ctx)
 				camera.CFrame = CFrame.lookAt(focus + Vector3.new(direction * 20, 20, 14), focus)
 			end
 		else
-			player.CameraMinZoomDistance, player.CameraMaxZoomDistance = originalMin, originalMax
+			player.CameraMinZoomDistance = originalMin
+			player.CameraMaxZoomDistance = localZoom or originalMax
+			task.delay(0.28, function()
+				if ctx.world.Parent and transitionNumber == current then player.CameraMaxZoomDistance = originalMax end
+			end)
 		end
 		if animate then
 			if tween then tween:Cancel() end

@@ -1,4 +1,6 @@
 local Geography = require(game.ReplicatedStorage.LogisticsShared.Geography)
+local Config = require(game.ReplicatedStorage.LogisticsShared.OverlandConfig)
+local Landmarks = require(script.Parent.OverlandLandmarks)
 
 local Overland = {}
 local function part(parent, name, frame, size, color, material, shape)
@@ -79,7 +81,7 @@ local function build(parent, region, onUse)
 	for _, hill in {
 		{6009, -75, 47, 68, 49}, {6060, -83, 56, 82, 60}, {6120, -82, 44, 52, 60},
 		{6167, -77, 55, 52, 61}, {6220, -70, 91, 69, 55}, {6270, -62, 74, 57, 69},
-		{6037, 73, 40, 67, 57}, {6080, 86, 46, 54, 81}, {6180, 74, 54, 56, 57},
+		{6037, 73, 40, 67, 57}, {6080, 86, 46, 54, 81}, {6180, 99, 54, 56, 57},
 		{6240, 71, 70, 58, 61}, {6280, 56, 68, 53, 59},
 	} do
 		local x, z, height, width, depth = table.unpack(hill)
@@ -102,7 +104,8 @@ function Overland.place(world, region, onUse)
 			"Depart for " .. region.regions[gate.other].name,
 			function(player) onUse(player, gateId, Geography.scale.localWorld) end)
 	end
-	return build(world.Parent, region, onUse)
+	local scene = build(nil, region, onUse)
+	return scene, Landmarks.place(scene, Config)
 end
 
 return Overland

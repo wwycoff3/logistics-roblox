@@ -1,9 +1,12 @@
 local TextService = game:GetService("TextService")
+local ServerStorage = game:GetService("ServerStorage")
 local Config = require(game.ReplicatedStorage.LogisticsShared.JourneyConfig)
 local Geography = require(game.ReplicatedStorage.LogisticsShared.Geography)
 local Overland = require(script.Parent.Overland)
 local OverlandVehicles = require(script.Parent.OverlandVehicles)
 local Office = require(script.Parent.CompanyOffice)
+local NPC = require(script.Parent.JourneyNPC)
+local OverlandJourney = require(script.Parent.OverlandJourney)
 local Ops = {}
 Ops.__index = Ops
 
@@ -39,10 +42,13 @@ function Ops.new(world, region, tuning, getCompany)
 			if company and root and (root.Position - post.Position).Magnitude <= 15 then self:returnHome(company) end
 		end)
 	end
-	local overland = Overland.place(world, region, function(player, gateId, source)
+	local overland, development = Overland.place(world, region, function(player, gateId, source)
 		local company = getCompany(player)
 		if company then self:crossGateway(company, gateId, source, getCompany) end
 	end)
+	self.overland, self.overlandDevelopment = overland, development
+	overland.Parent = ServerStorage
+	NPC.placeOverland(overland, region, getCompany)
 	self.overlandVehicles = OverlandVehicles.new(overland, region, world, tuning, function(player, cart)
 		local company = getCompany(player)
 		if company then self:boardOverland(company, cart) end
@@ -138,10 +144,10 @@ function Ops:boardOverland(company, cart)
 	return true
 end
 
-local function teleport(player, position)
+local function teleport(player, position, direction)
 	local root = rootOf(player)
 	if not root then return false end
-	player.Character:PivotTo(CFrame.new(position))
+	player.Character:PivotTo(if direction then CFrame.lookAt(position, position + direction) else CFrame.new(position))
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
 	return true
@@ -150,6 +156,11 @@ end
 function Ops:setGeography(company, origin)
 	company.overlandOrigin = origin
 	company.player:SetAttribute("OverlandOrigin", origin)
+	if self.overland then self.overland.Parent = if origin then self.world.Parent else ServerStorage end
+end
+
+function Ops:refreshOverland(company, quiet)
+	self.overlandDevelopment:setDeveloped(OverlandJourney.developed(company, quiet))
 end
 
 function Ops:crossGateway(company, gateId, source, getCompany)
@@ -161,18 +172,23 @@ function Ops:crossGateway(company, gateId, source, getCompany)
 	if not position then return false end
 
 	company.crossing = true
+	if destination == Geography.scale.overland and self.overland then self.overland.Parent = self.world.Parent end
 	if workspace.StreamingEnabled and getCompany then
 		pcall(function() player:RequestStreamAroundAsync(position, 2) end)
 	end
 	company.crossing = nil
-	if getCompany and getCompany(player) ~= company then return false end
-	if rootOf(player) ~= root or company.rider or humanoid.SeatPart
+	if (getCompany and getCompany(player) ~= company) or rootOf(player) ~= root or company.rider or humanoid.SeatPart
 		or scale ~= (company.overlandOrigin and Geography.scale.overland or Geography.scale.localWorld)
-		or not Geography.destination(scale, company.overlandOrigin, gateId, root.Position) then return false end
-	if not teleport(player, position) then return false end
+		or not Geography.destination(scale, company.overlandOrigin, gateId, root.Position) then
+		if self.overland and self.overland.Parent and not company.overlandOrigin then self.overland.Parent = ServerStorage end
+		return false
+	end
+	local intoOverland = destination == Geography.scale.overland
+	local east = (gateId == "starting") == intoOverland
+	if not teleport(player, position, east and Vector3.xAxis or -Vector3.xAxis) then return false end
 
 	company.travelCharacter = player.Character
-	self:setGeography(company, if destination == Geography.scale.overland then gateId else nil)
+	self:setGeography(company, if intoOverland then gateId else nil)
 	if company.journey then
 		company.journey:discover(Geography.corridor, 2, "visit")
 		if destination == Geography.scale.localWorld then company.journey:visit(position) end

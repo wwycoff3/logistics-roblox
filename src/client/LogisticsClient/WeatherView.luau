@@ -91,8 +91,9 @@ function WeatherView.start(ctx)
 		if not root then return end
 		local pos = root.Position
 		local sample = pos
-		if ctx.player:GetAttribute("OverlandOrigin") then
-			local gate = Geography.progress(pos) < 0.5 and Geography.gates.starting or Geography.gates.mountain
+		local overland = ctx.player:GetAttribute("OverlandOrigin")
+		if overland then
+			local gate = Geography.gates[Geography.regionAt(pos)]
 			sample = ctx.region.nodes[gate.place].pos
 		end
 		local zone = weather:FindFirstChild(Climate.at(ctx.region,sample))
@@ -106,11 +107,15 @@ function WeatherView.start(ctx)
 		clouds.Color = Color3.new(1,1,1):Lerp(Color3.fromRGB(117,134,158),shade)
 		grade.TintColor = Color3.new(1,1,1):Lerp(Color3.fromRGB(215,230,250),shade)
 		grade.Saturation = -shade * 0.20
+		local regional = ctx.world.ridge_depot:FindFirstChild("RegionalDepot")
+		local regionalRoof = regional and regional:FindFirstChild("Roof")
+		local localRoof = if not overland and regionalRoof and (pos - regionalRoof.Position).Magnitude < 50
+			then regionalRoof else roof
 		local function covered(point,pad)
-			local d = roof.CFrame:PointToObjectSpace(point)
-			return math.abs(d.X)<roof.Size.X/2+pad and math.abs(d.Z)<roof.Size.Z/2+pad
+			local d = localRoof.CFrame:PointToObjectSpace(point)
+			return math.abs(d.X)<localRoof.Size.X/2+pad and math.abs(d.Z)<localRoof.Size.Z/2+pad
 		end
-		local indoors = pos.Y < roof.Position.Y and covered(pos,0)
+		local indoors = pos.Y < localRoof.Position.Y and covered(pos,0)
 		local map = ctx.page == "Map"
 		for emitter,offset in showers do
 			local center = pos + offset

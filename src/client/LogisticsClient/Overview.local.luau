@@ -6,6 +6,7 @@ local run = game:GetService("RunService")
 local player = Players.LocalPlayer
 local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShared")
 local region = require(shared:WaitForChild("Region"))
+local Geography = require(shared:WaitForChild("Geography"))
 local JourneyConfig = require(shared:WaitForChild("JourneyConfig"))
 local tuning = require(shared:WaitForChild("Tuning"))
 local Roads = require(shared:WaitForChild("RoadNetwork"))
@@ -546,7 +547,8 @@ local function setMode(enabled)
 		selected = nil
 		previous = {camera.CFrame,camera.Focus,camera.CameraType,guiService.TouchControlsEnabled}
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		focusRegion(regionAt(root and root.Position))
+		local location = root and player:GetAttribute("OverlandOrigin") and Geography.regionAt(root.Position)
+		focusRegion(location or regionAt(root and root.Position))
 		camera.CameraType = Enum.CameraType.Scriptable
 		guiService.TouchControlsEnabled = false
 		actions:BindActionAtPriority("LogisticsPan",function()

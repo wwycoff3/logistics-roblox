@@ -22,6 +22,7 @@ local Infrastructure = require(script.Parent:WaitForChild("Infrastructure"))
 local Depot = require(script.Parent:WaitForChild("RegionalDepot"))
 local PlayerOperations = require(script.Parent:WaitForChild("PlayerOperations"))
 local Relations = require(script.Parent:WaitForChild("RegionalRelations"))
+local OverlandJourney = require(script.Parent:WaitForChild("OverlandJourney"))
 
 landscape.generate(region)
 local world = workspace.LogisticsRegion
@@ -136,7 +137,10 @@ local function initialize(player)
 			delivery:FireClient(player, ...)
 		end, data.economy, tuning.vehicles.ox.tripCost, function(id, quantity, route)
 			company.progression:record(id, quantity, route)
-			if company.journey then company.journey:refresh(false) end
+			if company.journey then
+				company.journey:refresh(false)
+				operations:refreshOverland(company, false)
+			end
 			local threshold = tuning.notifications.revenueMilestone
 			if company.economy.freightRevenue >= threshold and not company.revenueNotified then
 				company.revenueNotified = true
@@ -148,6 +152,7 @@ local function initialize(player)
 		fleet:initialize(company, player, vehicles)
 		fleet:restore(company, data.vehicles, now)
 		company.journey = Journey.new(company,region,world,data.journey)
+		operations:refreshOverland(company, true)
 		Relations.publish(company)
 		operations:setCompanyName(company, displayName or tuning.defaultCompanyName)
 		depot:rename(company)
@@ -252,7 +257,7 @@ request.OnServerEvent:Connect(function(player, action, target, value, requestId)
 		message = cart and operations:nearVehicle(company, cart) and fleet:repair(cart, now)
 			or "Move closer to your vehicle to repair it."
 	elseif action == "NPCChoice" and type(target) == "string" and type(value) == "string" then
-		message = NPC.choose(company,region,target,value)
+		message = NPC.choose(company,region,target,value,operations.overland)
 	elseif action == "Adopt" and type(target) == "string" and value == nil then
 		message = Companions.adopt(company,player,target,region,tuning)
 	elseif action == "Rename" and type(target) == "string" and type(value) == "string" then
@@ -426,8 +431,14 @@ RunService.Heartbeat:Connect(function(dt)
 	operations:step(company)
 	if now >= (slot.nextDiscoveryCheck or 0) then
 		slot.nextDiscoveryCheck = now + 0.5
-		local root = not company.rider and not company.overlandOrigin and NPC.root(company.player)
-		if root then company.journey:visit(root.Position) end
+		local root = not company.rider and not company.crossing and NPC.root(company.player)
+		if root then
+			if company.overlandOrigin then
+				OverlandJourney.observe(company, root.Position)
+			else
+				company.journey:visit(root.Position)
+			end
+		end
 		if not company.horse and not company.techNotified and company.economy.service then
 			local _,eligible = company.progression:horseRequirements()
 			if eligible then

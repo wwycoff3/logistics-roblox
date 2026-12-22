@@ -24,6 +24,10 @@ Geography.road = {
 	Vector3.new(6155, 10, 14), Vector3.new(6196, 10, -8), Geography.gates.mountain.miniature,
 }
 
+function Geography.regionAt(position)
+	return if Geography.progress(position) < 0.5 then "starting" else "mountain"
+end
+
 function Geography.destination(scale, origin, gateId, position)
 	local gate = Geography.gates[gateId]
 	if not gate then return nil end

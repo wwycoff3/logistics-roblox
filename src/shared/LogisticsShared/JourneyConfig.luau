@@ -1,3 +1,4 @@
+local Overland = require(script.Parent.OverlandConfig)
 local Config = {}
 Config.geography = {
 	world = {kind="Planet", name="Aster"},
@@ -69,6 +70,9 @@ Config.milestones = {
 	{id="horse",name="Unlock Horse Wagon technology",requirement="Establish recurring service, deliver 16 units and invest 400 available credits.",category="Primary",page="Technology"},
 	{id="pet",name="Adopt a companion",requirement="Find the dog near a town arrival point and adopt it.",category="Personal",page="Map"},
 	{id="town",name="Help a town grow",requirement="Deliver 20 freight units to one town.",category="Optional",page="Routes"},
+	{id=Overland.corridorDevelopment.id,name="Mountain Pass Waystation opened",
+		requirement=("Deliver %d freight units between the Valley and Mountain."):format(Overland.corridorDevelopment.requiredUnits),
+		category="Optional",page="Map",target="regions"},
 }
 Config.npcs = {
 	farmer = {name="Mara",role="Farmer",site="farm",offset=Vector3.new(-11,0,-5),
@@ -100,6 +104,10 @@ Config.surveyPosition = Vector3.new(-55,10,-18)
 
 function Config.entry(region, id)
 	if Config.entries[id] then return Config.entries[id] end
+	local landmark = Overland.overlandLandmarks[id]
+	if landmark then return {category="Geographical",name=landmark.name} end
+	local encounter = Overland.encounters[id]
+	if encounter then return {category="Cultural",name=encounter.name .. "’s trail advice"} end
 	if Config.geography[id] then
 		local site = region.nodes[id] or region.links[id] or Config.geography[id]
 		return {category="Geographical", name=site.name or id}

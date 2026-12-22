@@ -1,5 +1,6 @@
 local shared = game:GetService("ReplicatedStorage"):WaitForChild("LogisticsShared")
 local Config = require(shared:WaitForChild("JourneyConfig"))
+local Overland = require(shared:WaitForChild("OverlandConfig"))
 
 local JourneyUI = {}
 local categories = {"Primary", "Commercial", "Discovery", "Optional", "Personal"}
@@ -89,15 +90,31 @@ function JourneyUI.objectives(menu, ctx)
 			end)
 		end
 	end
+	for _, id in {"pine_shelf", "split_rock"} do
+		local level = ctx.discovery(id)
+		if level > 0 then
+			local spec = Overland.overlandLandmarks[id]
+			local description = level == 2 and spec.description or "Explore this landmark along the overland pass."
+			menu:row("Landmark_" .. id, spec.name .. "\n" .. description)
+		end
+	end
 end
 
 function JourneyUI.npc(menu, ctx, id)
-	local npc = Config.npcs[id]
+	local npc = Config.npcs[id] or Overland.encounters[id]
 	if not npc then return end
 	menu.title.Text = npc.name
 	local site = ctx.region.nodes[npc.site]
 	menu:heading("NPCRole", site and (npc.role .. " · " .. site.name) or npc.role)
 	menu:row("NPCDialogue", npc.dialogue)
+	if npc.position then
+		if ctx.discovery(id) == 2 then
+			menu:row("NPCEncounterRecorded", "Trail advice recorded")
+		else
+			menu:row("NPCEncounter_" .. id, npc.label, function() ctx.send("NPCChoice", id, "hear") end)
+		end
+		return
+	end
 	local relation = ctx.player:GetAttribute("MountainRelationship") or "unknown"
 	if npc.relationship then menu:row("NPCRelationship", Config.relationshipNames[relation]) end
 	for _, choice in npc.choices do
